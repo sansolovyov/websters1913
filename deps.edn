@@ -1,0 +1,9 @@
+{:paths ["src"]
+ :deps
+ {org.clojure/clojure   {:mvn/version "1.12.0"}
+  org.clojure/data.xml  {:mvn/version "0.2.0-alpha10"}
+  org.clojure/data.json {:mvn/version "2.5.2"}}
+ :aliases
+ {:dev   {:jvm-opts ["-Djdk.attach.allowAttachSelf"]}
+  :build {:main-opts ["-m" "build"]}
+  :test  {:main-opts ["-e" "(require 'gcide-test 'clojure.test) (let [{:keys [fail error]} (clojure.test/run-tests 'gcide-test)] (System/exit (if (zero? (+ fail error)) 0 1)))"]}}}

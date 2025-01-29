@@ -1,0 +1,161 @@
+(ns gcide-test
+  (:require [clojure.data.json :as json]
+            [clojure.data.xml :as xml]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [export :as ex]
+            [gcide :as g]
+            [scan-patch :as sp]))
+
+(deftest greek-transliteration-test
+  (testing "webfont.txt official examples"
+    (is (= "ἀρχαΐζειν" (g/grk->unicode "'archai:`zein")))
+    (is (= "ζῷον" (g/grk->unicode "zw^,on")))
+    (is (= "οἶνος" (g/grk->unicode "o'i^nos")))
+    (is (= "ὑδράργυρος" (g/grk->unicode "\"ydra`rgyros"))))
+  (testing "final sigma, digraphs, and accents"
+    (is (= "δέρειν" (g/grk->unicode "de`rein")))
+    (is (= "ψυχή" (g/grk->unicode "psychh`")))
+    (is (= "ἄνθρωπος" (g/grk->unicode "'a`nqrwpos")))
+    (is (= "λόγος, λόγοι" (g/grk->unicode "lo`gos, lo`goi")))))
+
+(deftest entity-resolution-test
+  (is (= "ā" (g/resolve-entity "amac")))
+  (is (= "ă" (g/resolve-entity "acr")))
+  (is (= "ȧ" (g/resolve-entity "adot")))
+  (is (= "o\u035eo" (g/resolve-entity "oomac")))
+  (is (= "o\u035do" (g/resolve-entity "oocr")))
+  (is (= "ṳ" (g/resolve-entity "udd")))
+  (is (= "<it>a</it>" (g/resolve-entity "ait")))
+  (is (= "<it>or</it>" (g/resolve-entity "or")))
+  (is (= "<unknown/>" (g/resolve-entity "?")))
+  (is (= "½" (g/resolve-entity "frac12")))
+  (is (= "1\u2044100" (g/resolve-entity "frac1x100")))
+  (is (= "925\u20441000" (g/resolve-entity "frac925x1000")))
+  (is (= "3\u20442" (g/resolve-entity "frac32")))
+  (is (nil? (g/resolve-entity "definitely-not-an-entity"))))
+
+(deftest stress-formatting-test
+  (is (= "Ab′bey" (g/format-stress "Ab\"bey")))
+  (is (= "Ab″an·na′tion" (g/format-stress "Ab`an*na\"tion")))
+  (is (= "ȧ·băs′ĭ·nāt" (g/format-stress "ȧ*băs\"ĭ*nāt"))))
+
+(deftest sample-entries-test
+  (let [unknown (atom {})
+        entries (g/parse-file-entries (io/file "data/gcide/CIDE.A") unknown)
+        by-ent  (group-by :entries entries)]
+    (is (empty? @unknown) "No unknown entities in CIDE.A")
+    (testing "Abacinate has clean typography, pronunciation, and no leading <ent> in body"
+      (let [e (first (get by-ent ["Abacinate"]))
+            p0 (first (:paragraphs e))]
+        (is (some? e))
+        (is (re-matches #"A-\d{6}" (:id e)))
+        (is (= ["A·bac′i·nate"] (:headwords e)))
+        (is (= ["ȧ·băs′ĭ·nāt"] (:pronunciations e)))
+        (is (= ["v. t."] (:pos e)))
+        (is (= ["1913 Webster"] (:sources e)))
+        (is (= ["hw" "A·bac′i·nate"] (first (:body p0))))
+        (is (not (contains? p0 :definitions)) "No redundant duplicated fields on paragraph")))
+    (testing "Abbey groups multi-paragraph definitions, notes, and synonyms"
+      (let [e (first (get by-ent ["Abbey"]))]
+        (is (some? e))
+        (is (= ["Ab′bey"] (:headwords e)))
+        (is (= ["ăb′by\u0306"] (:pronunciations e)))
+        (is (>= (count (:paragraphs e)) 5))
+        (is (some #(= "synonym" (:kind %)) (:paragraphs e)))
+        (is (some #(= "note" (:kind %)) (:paragraphs e)))
+        (is (some #(= "Abbot" %) (:crossrefs e)))
+        (is (some #(= "Cloister" %) (:crossrefs e)))
+        (let [decoded (json/read-str (json/write-str e) :key-fn keyword)]
+          (is (= (:entries e) (:entries decoded)))
+          (is (= (:pronunciations e) (:pronunciations decoded))))))
+    (testing "Abyss drops placeholder pronunciation (<?/) from top-level and renders cleanly"
+      (let [e (first (get by-ent ["Abyss"]))
+            p0 (first (:paragraphs e))]
+        (is (nil? (:pronunciations e)))
+        (is (str/starts-with? (:text p0) "A·byss′, n."))
+        (is (str/includes? (:text p0) "Gr. ? bottomless"))
+        (is (some #(and (vector? %) (= "pr" (first %)) (:missing (second %))) (:body p0)))))
+    (testing "8vo does not absorb the 'A.' letter section header"
+      (let [e (first (get by-ent ["8vo"]))]
+        (is (= 1 (count (:paragraphs e))))))
+    (testing "Em-dashes are normalized in prose"
+      (let [e (first (get by-ent ["Abbey"]))
+            syn-p (first (filter #(= "synonym" (:kind %)) (:paragraphs e)))]
+        (is (str/includes? (:text syn-p) "Syn. —"))))
+    (testing "Multi-headword entry Aaronic/Aaronical"
+      (let [e (first (get by-ent ["Aaronical" "Aaronic"]))]
+        (is (= ["Aa·ron′ic" "Aa·ron′ic·al"] (:headwords e)))
+        (is (= 2 (count (:pronunciations e))))))))
+
+(deftest scan-patch-helpers-test
+  (testing "normalize-pr-str cleans Cyrillic lookalikes and inner hyphens"
+    (is (= "ȧ·kăd′ē·my\u0306" (sp/normalize-pr-str "ȧ-kăd′ē-mў")))
+    (is (= "-tẽr" (sp/normalize-pr-str "-tẽr")))
+    (is (= "ȧ·bĭs′" (sp/normalize-pr-str "(ȧ-bĭs′)")))
+    (is (= "-jĕk′tūr; 135" (sp/normalize-pr-str "-jĕk′t&#x016B;r; 135")))
+    (is (= "-man" (sp/normalize-pr-str "-m<i>a</i>n")))
+    (is (nil? (sp/normalize-pr-str nil))))
+  (testing "apply-patch-to-entry fills missing pr and [unknown] slots in order"
+    (let [entry {:id "A-000649"
+                 :entries ["Abyss"]
+                 :headwords ["A·byss′"]
+                 :paragraphs [{:kind "head"
+                               :body [["hw" "A·byss′"] " " ["pr" {:missing true} "(" ["unknown"] ")"]
+                                      ", " ["pos" "n."] " "
+                                      ["ety" "[Gr. " ["unknown"] " bottomless; " ["grk" "ἀ"] " priv. + " ["unknown"] " depth.]"]]}]}
+          patched (sp/apply-patch-to-entry entry {:pr "ȧ·bĭs′" :unknowns ["ἄβυσσος" "βυσσός"]})]
+      (is (= ["ȧ·bĭs′"] (:pronunciations patched)))
+      (is (= "A·byss′ (ȧ·bĭs′), n. [Gr. ἄβυσσος bottomless; ἀ priv. + βυσσός depth.]"
+             (get-in patched [:paragraphs 0 :text]))))))
+
+(deftest export-pipeline-test
+  (testing "sibling pronunciation inheritance copies pr to consecutive same-word entries"
+    (let [in [{:id "A-1" :entries ["Abaft"] :pronunciations ["ȧ·bȧft′"] :paragraphs []}
+              {:id "A-2" :entries ["Abaft"] :paragraphs []}
+              {:id "A-3" :entries ["Abandon"] :paragraphs []}]
+          out (ex/inherit-sibling-pronunciations in)]
+      (is (= ["ȧ·bȧft′"] (:pronunciations (nth out 1))))
+      (is (true? (:pr_inherited (nth out 1))))
+      (is (nil? (:pronunciations (nth out 2))))))
+
+  (testing "Apple Dictionary XML and StarDict binary export on 50 real entries"
+    (let [entries   (ex/prepare-entries {:limit 50 :patches-jsonl nil})
+          tmp-root  (.toFile (java.nio.file.Files/createTempDirectory "webster-export-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+          tmp-apple (io/file tmp-root "apple_dict")
+          tmp-sd    (io/file tmp-root "stardict")
+          ares      (ex/export-apple-dict! entries (.getAbsolutePath tmp-apple))
+          sres      (ex/export-stardict! entries (.getAbsolutePath tmp-sd))]
+      (is (= 50 (:entries ares)))
+      (is (>= (:index-terms ares) 50))
+      ;; Verify Apple Dictionary XML is 100% well-formed XML
+      (with-open [r (io/reader (io/file tmp-apple "Webster1913.xml") :encoding "UTF-8")]
+        (let [doc (xml/parse r)]
+          (is (= :dictionary (keyword (name (:tag doc)))))))
+      ;; Verify StarDict files exist and offsets/lengths round-trip cleanly
+      (is (= 50 (:wordcount sres)))
+      (is (.exists (io/file tmp-sd "webster1913.ifo")))
+      (is (.exists (io/file tmp-sd "webster1913.idx")))
+      (is (.exists (io/file tmp-sd "webster1913.syn")))
+      (is (.exists (io/file tmp-sd "webster1913.dict")))
+      ;; Read first entry from .idx and slice .dict to verify binary framing
+      (with-open [din (java.io.DataInputStream. (io/input-stream (io/file tmp-sd "webster1913.idx")))]
+        (let [baos (java.io.ByteArrayOutputStream.)]
+          (loop []
+            (let [b (.readByte din)]
+              (when-not (zero? b)
+                (.write baos b)
+                (recur))))
+          (let [word (String. (.toByteArray baos) "UTF-8")
+                off  (.readInt din)
+                len  (.readInt din)
+                raf  (java.io.RandomAccessFile. (io/file tmp-sd "webster1913.dict") "r")
+                buf  (byte-array len)]
+            (try
+              (.seek raf off)
+              (.readFully raf buf)
+              (let [html (String. buf "UTF-8")]
+                (is (not (str/blank? word)))
+                (is (str/starts-with? html "<div class=\"entry\">")))
+              (finally (.close raf)))))))))
