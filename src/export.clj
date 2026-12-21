@@ -6,6 +6,7 @@
             [scan-patch :as sp])
   (:import [java.io BufferedOutputStream DataOutputStream FileInputStream FileOutputStream InputStreamReader]
            [java.nio.charset StandardCharsets]
+           [java.text Normalizer Normalizer$Form]
            [java.util.zip GZIPInputStream]))
 
 ;;; ============================================================================
@@ -717,10 +718,11 @@
   "Render a `<vmorph>` node as structured `<span class=\"infl-item\">` pairs with
    form FIRST (bold serif) and expanded grammatical label SECOND (muted sans),
    matching Main.dc.html / Paper.dc.html."
-  [vmorph-node link-fn]
+  [vmorph-node link-fn target]
   (let [chs (strip-outer-brackets-nodes
               (if (map? (second vmorph-node)) (nnext vmorph-node) (rest vmorph-node)))
-        has-conjf? (some #(= "conjf" (node-tag %)) chs)]
+        has-conjf? (some #(= "conjf" (node-tag %)) chs)
+        sd? (= target :stardict)]
     (if-not has-conjf?
       ;; Rare fallback if a vmorph has no <conjf>
       (let [s (trim-infl-forms-html (render-node vmorph-node link-fn))]
@@ -784,22 +786,26 @@
                               (str "<span class=\"infl-item\">"
                                    "<span class=\"infl-forms\">" fhtml "</span>"
                                    (when-not (str/blank? label)
-                                     (str "<span class=\"infl-pos\">" (escape-xml label) "</span>"))
+                                     (if sd?
+                                       (str " <span class=\"infl-pos\">(" (escape-xml label) ")</span>")
+                                       (str "<span class=\"infl-pos\">" (escape-xml label) "</span>")))
                                    "</span>"))))
                         groups)
             note-html (when (seq note)
                         (let [s (clean-rendered-html (apply str (map #(render-node % link-fn) note)))]
                           (when-not (str/blank? s)
-                            (str "<span class=\"infl-note\">" s "</span>"))))]
-        (str (apply str items) (or note-html ""))))))
+                            (str (when sd? "<br/>") "<span class=\"infl-note\">" s "</span>"))))]
+        (str (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") items)
+             (or note-html ""))))))
 
 (defn- render-plu-structured
   "Render a `<plu>` node (with optional preceding language prefix like \"E.\")
    as structured `<span class=\"infl-item\">` pairs with plural form FIRST and
    expanded label SECOND (e.g. `Abacuses  English plural   Abaci (-sī)  Latin plural`)."
-  [plu-node prefix link-fn]
+  [plu-node prefix link-fn target]
   (let [chs (if (map? (second plu-node)) (nnext plu-node) (rest plu-node))
-        has-plw? (some #(= "plw" (node-tag %)) chs)]
+        has-plw? (some #(= "plw" (node-tag %)) chs)
+        sd? (= target :stardict)]
     (if-not has-plw?
       (let [s (trim-infl-forms-html
                 (str (when-not (str/blank? prefix) (str (escape-xml prefix) " "))
@@ -859,15 +865,18 @@
                               (str "<span class=\"infl-item\">"
                                    "<span class=\"infl-forms\">" fhtml "</span>"
                                    (when-not (str/blank? label)
-                                     (str "<span class=\"infl-pos\">" (escape-xml label) "</span>"))
+                                     (if sd?
+                                       (str " <span class=\"infl-pos\">(" (escape-xml label) ")</span>")
+                                       (str "<span class=\"infl-pos\">" (escape-xml label) "</span>")))
                                    "</span>"))))
                         groups)]
-        (apply str items)))))
+        (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") items)))))
 
 (defn- render-header-block
   "Render the entry header (headword line, pronunciation + POS meta line, inflections line)."
-  [hdr-nodes inh-pr link-fn]
-  (let [;; Partition header nodes into headwords, pronunciations, POS, inflections, and extra text
+  [hdr-nodes inh-pr link-fn target]
+  (let [sd?      (= target :stardict)
+        ;; Partition header nodes into headwords, pronunciations, POS, inflections, and extra text
         foreign? (some #(and (string? %) (str/includes? % "‖")) hdr-nodes)
         mhw-node (first (filter #(= "mhw" (node-tag %)) hdr-nodes))
         hws      (filter #(= "hw" (node-tag %)) hdr-nodes)
@@ -928,21 +937,23 @@
                    (str "<span class=\"pos\">"
                         (str/join " · " (map #(escape-xml (format-pos (g/node->text %))) poss))
                         "</span>"))
+        meta-sep (when (and sd? (not (str/blank? pr-html)) (not (str/blank? pos-html)))
+                   "<span class=\"meta-sep\"> · </span>")
         infl-html (when (seq infls)
-                    (let [s (apply str
-                                   (keep (fn [{:keys [kind node prefix]}]
-                                           (case kind
-                                             "vmorph" (render-vmorph-structured node link-fn)
-                                             "plu"    (render-plu-structured node prefix link-fn)
-                                             nil))
-                                         infls))]
+                    (let [parts (keep (fn [{:keys [kind node prefix]}]
+                                        (case kind
+                                          "vmorph" (render-vmorph-structured node link-fn target)
+                                          "plu"    (render-plu-structured node prefix link-fn target)
+                                          nil))
+                                      infls)
+                          s     (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") parts)]
                       (when-not (str/blank? s)
                         (str "<div class=\"infl-line\">" s "</div>"))))]
     (str "<div class=\"entry-head\">"
          (when-not (str/blank? hw-html)
            (str "<div class=\"hw-line\">" hw-html "</div>"))
          (when (or (not (str/blank? pr-html)) (not (str/blank? pos-html)))
-           (str "<div class=\"meta-line\">" pr-html pos-html "</div>"))
+           (str "<div class=\"meta-line\">" pr-html (or meta-sep "") (or pos-html "") "</div>"))
          (or infl-html "")
          "</div>")))
 
@@ -963,7 +974,7 @@
 
 (defn- render-quote-row
   "Render a single `quote` paragraph as an indented flowing block with inline `— Author`."
-  [q-body link-fn]
+  [q-body link-fn target]
   (let [rj-nodes (filter #(= "rj" (node-tag %)) q-body)
         q-nodes  (remove #(= "rj" (node-tag %)) q-body)
         q-html   (clean-rendered-html (apply str (map #(render-node % link-fn) q-nodes)))
@@ -977,7 +988,8 @@
       (str "<div class=\"quote-row\">"
            "<span class=\"quote-text\">" q-html "</span>"
            (when-not (str/blank? au-html)
-             (str "<span class=\"quote-au\">" au-html "</span>"))
+             (str (when (= target :stardict) " ")
+                  "<span class=\"quote-au\">" au-html "</span>"))
            "</div>"))))
 
 (defn- render-sense-nodes
@@ -1008,29 +1020,41 @@
       [nil nodes])))
 
 (defn- render-sense-item
-  "Render one sense (`{:sn ... :nodes [...] :quotes [...]}`) as an `<li>`."
-  [{:keys [sn nodes quotes]} link-fn]
-  (let [text-html (render-sense-nodes nodes link-fn)
-        q-htmls   (keep #(render-quote-row % link-fn) quotes)
+  "Render one sense (`{:sn ... :nodes [...] :quotes [...]}`).
+   Uses `<div>` instead of `<ol><li>` so CSS-less StarDict readers never show double numbering."
+  [{:keys [sn nodes quotes]} link-fn target]
+  (let [sd?       (= target :stardict)
+        text-html (render-sense-nodes nodes link-fn)
+        q-htmls   (keep #(render-quote-row % link-fn target) quotes)
         quotes-el (when (seq q-htmls)
                     (str "<div class=\"quotes\">" (apply str q-htmls) "</div>"))]
     (when (or (not (str/blank? text-html)) quotes-el)
-      (if sn
-        (str "<li class=\"sense numbered\">"
+      (cond
+        (and sn sd?)
+        (str "<div class=\"sense numbered\">"
+             "<div class=\"sense-text\"><b class=\"sn\">" (escape-xml sn) ".</b> "
+             text-html "</div>"
+             (or quotes-el "")
+             "</div>")
+
+        sn
+        (str "<div class=\"sense numbered\">"
              "<span class=\"sn\">" (escape-xml sn) "</span>"
              "<div class=\"sense-body\">"
              (when-not (str/blank? text-html)
                (str "<div class=\"sense-text\">" text-html "</div>"))
              (or quotes-el "")
              "</div>"
-             "</li>")
-        (str "<li class=\"sense single\">"
+             "</div>")
+
+        :else
+        (str "<div class=\"sense single\">"
              "<div class=\"sense-body\">"
              (when-not (str/blank? text-html)
                (str "<div class=\"sense-text\">" text-html "</div>"))
              (or quotes-el "")
              "</div>"
-             "</li>")))))
+             "</div>")))))
 
 (defn- lowercase-first-word
   "Lowercase the first character of `s` unless the first word is an acronym/proper abbr (e.g. `U.S.`)."
@@ -1426,9 +1450,10 @@
 
 (defn- render-wordform-section
   "Render `wordform` paragraphs (`Related Forms`), splitting `—`-separated `<wf>` forms
-   into clean flex items."
-  [paragraphs link-fn]
-  (let [items
+   into clean flex items (or dot-separated items for StarDict)."
+  [paragraphs link-fn target]
+  (let [sd? (= target :stardict)
+        items
         (mapcat
           (fn [p]
             (let [body (:body p)
@@ -1465,15 +1490,17 @@
     (when (seq items)
       (str "<div class=\"sec sec-wordform\">"
            "<div class=\"sec-label\">Related Forms</div>"
-           "<div class=\"sec-body wf-list\">" (apply str items) "</div>"
+           "<div class=\"sec-body wf-list\">"
+           (str/join (if sd? "<span class=\"syn-sep\"> · </span>" "") items)
+           "</div>"
            "</div>"))))
 
 (defn- render-extra-section
-  [kind paragraphs self-set link-fn]
+  [kind paragraphs self-set link-fn target]
   (case kind
     "synonym"     (render-synonym-section paragraphs self-set link-fn)
     "collocation" (render-collocation-section paragraphs link-fn)
-    "wordform"    (render-wordform-section paragraphs link-fn)
+    "wordform"    (render-wordform-section paragraphs link-fn target)
     (let [label (case kind
                   "note" "Note"
                   nil)
@@ -1492,69 +1519,75 @@
              "</div>")))))
 
 (defn render-entry-html
-  "Render a full dictionary entry to clean, editorial semantic XHTML."
-  [entry link-fn]
-  (let [title   (first (:entries entry))
-        inh-pr  (when (:pr_inherited entry) (first (:pronunciations entry)))
-        ps      (:paragraphs entry)
-        p0      (first ps)
-        rest-ps (rest ps)]
-    (if (= "head" (:kind p0))
-      (let [{:keys [header ety sense]} (split-head-body (:body p0))
-            header-html (render-header-block header inh-pr link-fn)
-            origin-html (render-origin-block ety link-fn)
-            ;; Build senses list (attaching each `quote` paragraph to the immediately preceding sense)
-            ;; and collect trailing extra sections (synonyms, collocations, notes, wordforms)
-            [sn0 sense0-nodes] (extract-leading-sn sense)
-            init-senses (if (or sn0 (some #(not (and (string? %) (str/blank? %))) sense0-nodes))
-                          [{:sn sn0 :nodes sense0-nodes :quotes []}]
-                          [])
-            {:keys [senses extras]}
-            (reduce
-              (fn [{:keys [senses extras]} p]
-                (case (:kind p)
-                  "sense"
-                  (let [[sn sn-nodes] (extract-leading-sn (:body p))]
-                    {:senses (conj senses {:sn sn :nodes sn-nodes :quotes []})
-                     :extras extras})
+  "Render a full dictionary entry to clean, editorial semantic XHTML.
+   `target` is `:apple` (default, CSS grid/flex + hidden `<h1 class=\"title\">`)
+   or `:stardict` (CSS 2.1 / zero-CSS safe separators, no duplicate title)."
+  ([entry link-fn]
+   (render-entry-html entry link-fn {:target :apple}))
+  ([entry link-fn {:keys [target] :or {target :apple}}]
+   (let [title   (first (:entries entry))
+         inh-pr  (when (:pr_inherited entry) (first (:pronunciations entry)))
+         ps      (:paragraphs entry)
+         p0      (first ps)
+         rest-ps (rest ps)
+         title-el (when (= target :apple)
+                    (str "<h1 class=\"title\">" (escape-xml (or title "")) "</h1>"))]
+     (if (= "head" (:kind p0))
+       (let [{:keys [header ety sense]} (split-head-body (:body p0))
+             header-html (render-header-block header inh-pr link-fn target)
+             origin-html (render-origin-block ety link-fn)
+             ;; Build senses list (attaching each `quote` paragraph to the immediately preceding sense)
+             ;; and collect trailing extra sections (synonyms, collocations, notes, wordforms)
+             [sn0 sense0-nodes] (extract-leading-sn sense)
+             init-senses (if (or sn0 (some #(not (and (string? %) (str/blank? %))) sense0-nodes))
+                           [{:sn sn0 :nodes sense0-nodes :quotes []}]
+                           [])
+             {:keys [senses extras]}
+             (reduce
+               (fn [{:keys [senses extras]} p]
+                 (case (:kind p)
+                   "sense"
+                   (let [[sn sn-nodes] (extract-leading-sn (:body p))]
+                     {:senses (conj senses {:sn sn :nodes sn-nodes :quotes []})
+                      :extras extras})
 
-                  "quote"
-                  (if (seq senses)
-                    {:senses (update-in senses [(dec (count senses)) :quotes] conj (:body p))
-                     :extras extras}
-                    {:senses [{:sn nil :nodes [] :quotes [(:body p)]}]
-                     :extras extras})
+                   "quote"
+                   (if (seq senses)
+                     {:senses (update-in senses [(dec (count senses)) :quotes] conj (:body p))
+                      :extras extras}
+                     {:senses [{:sn nil :nodes [] :quotes [(:body p)]}]
+                      :extras extras})
 
-                  ;; synonym, collocation, note, wordform, other
-                  {:senses senses
-                   :extras (conj extras p)}))
-              {:senses init-senses :extras []}
-              rest-ps)
-            senses-html (when (seq senses)
-                          (let [items (keep #(render-sense-item % link-fn) senses)]
-                            (when (seq items)
-                              (str "<ol class=\"senses\">" (apply str items) "</ol>"))))
-            ;; Group consecutive extra paragraphs of the same kind under one section header
-            self-set     (set (map #(str/lower-case (str/trim %)) (:entries entry)))
-            extra-groups (partition-by :kind extras)
-            extras-html  (apply str (keep #(render-extra-section (:kind (first %)) % self-set link-fn) extra-groups))]
-        (str "<div class=\"entry\">"
-             "<h1 class=\"title\">" (escape-xml (or title "")) "</h1>"
-             header-html
-             (or origin-html "")
-             (or senses-html "")
-             extras-html
-             "</div>"))
-      ;; Fallback for rare entries whose first paragraph isn't `head`
-      (let [p-htmls (keep (fn [p]
-                            (let [clean (clean-rendered-html (apply str (map #(render-node % link-fn) (:body p))))]
-                              (when-not (str/blank? clean)
-                                (str "<div class=\"p p-" (or (:kind p) "other") "\">" clean "</div>"))))
-                          ps)]
-        (str "<div class=\"entry\">"
-             "<h1 class=\"title\">" (escape-xml (or title "")) "</h1>"
-             (apply str p-htmls)
-             "</div>")))))
+                   ;; synonym, collocation, note, wordform, other
+                   {:senses senses
+                    :extras (conj extras p)}))
+               {:senses init-senses :extras []}
+               rest-ps)
+             senses-html (when (seq senses)
+                           (let [items (keep #(render-sense-item % link-fn target) senses)]
+                             (when (seq items)
+                               (str "<div class=\"senses\">" (apply str items) "</div>"))))
+             ;; Group consecutive extra paragraphs of the same kind under one section header
+             self-set     (set (map #(str/lower-case (str/trim %)) (:entries entry)))
+             extra-groups (partition-by :kind extras)
+             extras-html  (apply str (keep #(render-extra-section (:kind (first %)) % self-set link-fn target) extra-groups))]
+         (str "<div class=\"entry\">"
+              (or title-el "")
+              header-html
+              (or origin-html "")
+              (or senses-html "")
+              extras-html
+              "</div>"))
+       ;; Fallback for rare entries whose first paragraph isn't `head`
+       (let [p-htmls (keep (fn [p]
+                             (let [clean (clean-rendered-html (apply str (map #(render-node % link-fn) (:body p))))]
+                               (when-not (str/blank? clean)
+                                 (str "<div class=\"p p-" (or (:kind p) "other") "\">" clean "</div>"))))
+                           ps)]
+         (str "<div class=\"entry\">"
+              (or title-el "")
+              (apply str p-htmls)
+              "</div>"))))))
 
 (defn entry-inflections
   "Extract plural (<plw>) and verb conjugation (<conjf>) index terms from the entry's head paragraph."
@@ -1786,8 +1819,7 @@
      ".grk { font-family: 'New Athena Unicode', 'Gentium Plus', var(--serif); }"
      ""
      "/* === Senses === */"
-     "ol.senses {"
-     "  list-style: none;"
+     ".senses {"
      "  margin: 18px 0 0;"
      "  padding: 14px 0 0;"
      "  border-top: 1px solid var(--border);"
@@ -1796,13 +1828,13 @@
      "  gap: 20px;"
      "}"
      ""
-     "li.sense.numbered {"
+     ".sense.numbered {"
      "  display: grid;"
      "  grid-template-columns: 28px 1fr;"
      "  column-gap: 4px;"
      "}"
      ""
-     "li.sense.single {"
+     ".sense.single {"
      "  display: block;"
      "}"
      ""
@@ -2163,9 +2195,85 @@
                 (recur (inc i))
                 (Long/compare ca cb)))))))))
 
+(def ^:private stardict-css
+  "CSS 2.1 companion stylesheet for StarDict readers that support `<basename>.css`
+   (e.g. KOReader / MuPDF / CREngine, GoldenDict). Intentionally avoids hardcoded
+   light/dark background/foreground colors so e-ink night mode & desktop themes work natively."
+  (str/join
+    "\n"
+    ["@charset \"UTF-8\";"
+     ""
+     ".entry { margin: 0 0 0.9em 0; line-height: 1.5; }"
+     "hr.homograph-sep { border: 0; border-top: 1px solid #888; margin: 1em 0; opacity: 0.35; }"
+     ""
+     ".entry-head { margin-bottom: 0.45em; }"
+     ".hw-line { line-height: 1.2; }"
+     ".hw { font-size: 1.35em; font-weight: bold; }"
+     ".foreign { opacity: 0.65; margin-right: 0.2em; }"
+     ".mhw-pr { font-size: 0.92em; font-weight: normal; margin-left: 0.25em; }"
+     ""
+     ".meta-line { margin-top: 0.25em; font-size: 0.92em; }"
+     ".meta-sep { opacity: 0.55; }"
+     ".pr { font-style: normal; }"
+     ".pr.inherited { opacity: 0.8; }"
+     ".pos { font-size: 0.82em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.06em; }"
+     ""
+     ".infl-line { margin-top: 0.25em; font-size: 0.9em; }"
+     ".infl-sep { opacity: 0.55; }"
+     ".conjf, .plw { font-weight: bold; }"
+     ".infl-pos { font-size: 0.9em; opacity: 0.78; }"
+     ".infl-note { font-size: 0.88em; opacity: 0.8; }"
+     ""
+     ".sec { margin-top: 0.8em; padding-top: 0.55em; border-top: 1px solid #888; }"
+     ".sec-origin { margin-top: 0.65em; padding-top: 0.45em; }"
+     ".sec-label { font-size: 0.75em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.72; margin-bottom: 0.3em; }"
+     ".ety-body { font-size: 0.9em; line-height: 1.5; }"
+     ".ets { font-style: italic; }"
+     ""
+     ".senses { margin-top: 0.7em; padding-top: 0.55em; border-top: 1px solid #888; }"
+     ".sense { margin-bottom: 0.7em; }"
+     ".sense:last-child { margin-bottom: 0; }"
+     ".sn { font-weight: bold; }"
+     ".fld { font-size: 0.78em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.75; }"
+     ".mark { font-size: 0.78em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }"
+     ".sd { font-weight: bold; }"
+     ".ex, .qex, .spn { font-style: italic; }"
+     ""
+     ".quotes { margin-top: 0.4em; padding-left: 1.1em; }"
+     ".quote-row { margin-bottom: 0.3em; font-size: 0.92em; line-height: 1.45; }"
+     ".au { font-style: normal; opacity: 0.78; }"
+     ""
+     ".syn-list { margin: 0; line-height: 1.6; }"
+     ".syn-see { margin: 0.3em 0 0 0; font-size: 0.9em; }"
+     ".syn-sep { opacity: 0.55; }"
+     ".syn-group { margin: 0.85em 0 0.35em 0; font-size: 1.05em; font-weight: bold; }"
+     ".syn-para { margin: 0 0 0.55em 0; }"
+     "i.syn-lead { font-style: italic; font-weight: bold; }"
+     ""
+     ".phrase-intro { font-size: 0.92em; margin-bottom: 0.4em; }"
+     ".phrase-item { margin-bottom: 0.55em; padding-bottom: 0.45em; border-bottom: 1px solid #999; }"
+     ".phrase-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }"
+     ".col, .col b, .wf { font-weight: bold; }"
+     ".sc { font-variant: small-caps; }"
+     "a.er { text-decoration: none; font-variant: small-caps; }"
+     "a.syn-link { text-decoration: underline; }"]))
+
+(defn- strip-diacritics-ascii
+  "Strip combining diacritics and expand Latin ligatures for supplementary StarDict `.syn` aliases
+   (e.g. `Aërobic` -> `Aerobic`, `Naïve` -> `Naive`)."
+  [^String s]
+  (-> (Normalizer/normalize s Normalizer$Form/NFD)
+      (.replaceAll "\\p{InCombiningDiacriticalMarks}+" "")
+      (.replace "æ" "ae") (.replace "Æ" "Ae")
+      (.replace "œ" "oe") (.replace "Œ" "Oe")
+      (.replace "ß" "ss")
+      (.replace "ø" "o")  (.replace "Ø" "O")))
+
 (defn export-stardict!
   "Export `entries` to StarDict 2.4.2 format in `out-dir`:
-   webster1913.ifo, webster1913.idx, webster1913.syn, webster1913.dict (HTML)."
+   webster1913.ifo, webster1913.idx, webster1913.syn, webster1913.dict (HTML),
+   and webster1913.css (CSS 2.1 companion stylesheet for KOReader/GoldenDict).
+   Homographs sharing the same primary headword are merged cleanly into one article."
   [entries out-dir & {:keys [base-name bookname]
                       :or   {base-name "webster1913"
                              bookname "Webster's 1913 Unabridged Dictionary"}}]
@@ -2174,23 +2282,49 @@
         idx-file  (io/file dir (str base-name ".idx"))
         syn-file  (io/file dir (str base-name ".syn"))
         ifo-file  (io/file dir (str base-name ".ifo"))
+        css-file  (io/file dir (str base-name ".css"))
         t0        (System/nanoTime)
         link-fn   (fn [word] (str "bword://" word))
-        ;; Group consecutive/duplicate primary headwords so StarDict has clean merged articles
-        ;; while preserving exact StarDict sorting on primary headword
+        ;; Merge homographs sharing the exact same primary headword while preserving entry order
+        grouped   (let [by-key (java.util.LinkedHashMap.)]
+                    (doseq [e entries]
+                      (let [primary (or (first (:entries e)) (:id e))
+                            ^java.util.ArrayList bucket (or (.get by-key primary)
+                                                            (let [b (java.util.ArrayList.)]
+                                                              (.put by-key primary b)
+                                                              b))]
+                        (.add bucket e)))
+                    (vec (for [^java.util.Map$Entry kv (.entrySet by-key)]
+                           [(.getKey kv) (vec (.getValue kv))])))
         records   (transient [])]
     (.mkdirs dir)
+    (spit css-file stardict-css)
     ;; Step 1: write .dict sequentially and collect idx + syn metadata
     (with-open [dict-out (BufferedOutputStream. (FileOutputStream. dict-file))]
       (let [offset (atom 0)]
-        (doseq [e entries]
-          (let [primary (or (first (:entries e)) (:id e))
-                html    (render-entry-html e link-fn)
-                hbytes  (.getBytes ^String html StandardCharsets/UTF_8)
-                off     @offset
-                len     (alength hbytes)
-                syns    (vec (distinct (concat (rest (:entries e))
-                                               (entry-inflections e))))]
+        (doseq [[primary homographs] grouped]
+          (let [html      (str/join "<hr class=\"homograph-sep\"/>"
+                                    (map #(render-entry-html % link-fn {:target :stardict}) homographs))
+                hbytes    (.getBytes ^String html StandardCharsets/UTF_8)
+                off       @offset
+                len       (alength hbytes)
+                prim-lc   (str/lower-case primary)
+                raw-syns  (concat
+                            (mapcat #(rest (:entries %)) homographs)
+                            (mapcat entry-inflections homographs)
+                            ;; Add ASCII-folded alias if primary headword has diacritics/ligatures
+                            (let [folded (strip-diacritics-ascii primary)]
+                              (when-not (= (str/lower-case folded) prim-lc)
+                                [folded])))
+                ;; Deduplicate synonyms (case-insensitive against primary & each other within this article)
+                syns      (loop [xs (seq raw-syns) seen #{prim-lc} acc []]
+                            (if-not xs
+                              acc
+                              (let [s  (str/trim (str (first xs)))
+                                    lc (str/lower-case s)]
+                                (if (or (str/blank? s) (contains? seen lc))
+                                  (recur (next xs) seen acc)
+                                  (recur (next xs) (conj seen lc) (conj acc s))))))]
             (.write dict-out hbytes)
             (swap! offset + len)
             (conj! records {:word primary
@@ -2212,7 +2346,11 @@
             (conj! syn-entries {:sbytes (.getBytes ^String s StandardCharsets/UTF_8)
                                 :orig-idx orig-idx}))))
       ;; Step 3: sort synonyms strictly by stardict_strcmp and write .syn
-      (let [sorted-syns (vec (sort (fn [a b] (stardict-compare-bytes (:sbytes a) (:sbytes b)))
+      (let [sorted-syns (vec (sort (fn [a b]
+                                     (let [c (stardict-compare-bytes (:sbytes a) (:sbytes b))]
+                                       (if (zero? c)
+                                         (Integer/compare (:orig-idx a) (:orig-idx b))
+                                         c)))
                                    (persistent! syn-entries)))]
         (with-open [syn-out (DataOutputStream. (BufferedOutputStream. (FileOutputStream. syn-file)))]
           (doseq [{:keys [sbytes orig-idx]} sorted-syns]
@@ -2228,8 +2366,10 @@
                      (str "synwordcount=" (count sorted-syns))
                      (str "idxfilesize=" (.length idx-file))
                      (str "bookname=" bookname)
+                     "author=C. & G. Merriam Co."
+                     "date=1913"
                      "sametypesequence=h"
-                     "description=Webster's Revised Unabridged Dictionary (1913), built from GCIDE 0.54 + scan recovery."
+                     "description=Webster's Revised Unabridged Dictionary (1913), built from GCIDE 0.54 + high-resolution scan recovery."
                      ""])]
           (spit ifo-file ifo))
         {:out-dir out-dir

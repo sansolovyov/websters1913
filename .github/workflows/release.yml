@@ -73,8 +73,8 @@ jobs:
           # 1. Apple Dictionary (.dictionary bundle)
           (cd out/apple_dict/objects && zip -r -9 ../../../dist/Webster1913.dictionary.zip Webster1913.dictionary)
 
-          # 2. StarDict 2.4.2 (dictzip-compressed .dict.dz)
-          cp out/stardict/webster1913.ifo out/stardict/webster1913.idx out/stardict/webster1913.syn out/stardict/webster1913.dict dist/webster1913-stardict/
+          # 2. StarDict 2.4.2 (dictzip-compressed .dict.dz + companion .css)
+          cp out/stardict/webster1913.ifo out/stardict/webster1913.idx out/stardict/webster1913.syn out/stardict/webster1913.css out/stardict/webster1913.dict dist/webster1913-stardict/
           dictzip dist/webster1913-stardict/webster1913.dict
           (cd dist && zip -r -9 webster1913-stardict.zip webster1913-stardict)
           rm -rf dist/webster1913-stardict

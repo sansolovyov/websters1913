@@ -42,52 +42,54 @@
   (is (= "ȧ·băs′ĭ·nāt" (g/format-stress "ȧ*băs\"ĭ*nāt"))))
 
 (deftest sample-entries-test
-  (let [unknown (atom {})
-        entries (g/parse-file-entries (io/file "data/gcide/CIDE.A") unknown)
-        by-ent  (group-by :entries entries)]
-    (is (empty? @unknown) "No unknown entities in CIDE.A")
-    (testing "Abacinate has clean typography, pronunciation, and no leading <ent> in body"
-      (let [e (first (get by-ent ["Abacinate"]))
-            p0 (first (:paragraphs e))]
-        (is (some? e))
-        (is (re-matches #"A-\d{6}" (:id e)))
-        (is (= ["A·bac′i·nate"] (:headwords e)))
-        (is (= ["ȧ·băs′ĭ·nāt"] (:pronunciations e)))
-        (is (= ["v. t."] (:pos e)))
-        (is (= ["1913 Webster"] (:sources e)))
-        (is (= ["hw" "A·bac′i·nate"] (first (:body p0))))
-        (is (not (contains? p0 :definitions)) "No redundant duplicated fields on paragraph")))
-    (testing "Abbey groups multi-paragraph definitions, notes, and synonyms"
-      (let [e (first (get by-ent ["Abbey"]))]
-        (is (some? e))
-        (is (= ["Ab′bey"] (:headwords e)))
-        (is (= ["ăb′by\u0306"] (:pronunciations e)))
-        (is (>= (count (:paragraphs e)) 5))
-        (is (some #(= "synonym" (:kind %)) (:paragraphs e)))
-        (is (some #(= "note" (:kind %)) (:paragraphs e)))
-        (is (some #(= "Abbot" %) (:crossrefs e)))
-        (is (some #(= "Cloister" %) (:crossrefs e)))
-        (let [decoded (json/read-str (json/write-str e) :key-fn keyword)]
-          (is (= (:entries e) (:entries decoded)))
-          (is (= (:pronunciations e) (:pronunciations decoded))))))
-    (testing "Abyss drops placeholder pronunciation (<?/) from top-level and renders cleanly"
-      (let [e (first (get by-ent ["Abyss"]))
-            p0 (first (:paragraphs e))]
-        (is (nil? (:pronunciations e)))
-        (is (str/starts-with? (:text p0) "A·byss′, n."))
-        (is (str/includes? (:text p0) "Gr. ? bottomless"))
-        (is (some #(and (vector? %) (= "pr" (first %)) (:missing (second %))) (:body p0)))))
-    (testing "8vo does not absorb the 'A.' letter section header"
-      (let [e (first (get by-ent ["8vo"]))]
-        (is (= 1 (count (:paragraphs e))))))
-    (testing "Em-dashes are normalized in prose"
-      (let [e (first (get by-ent ["Abbey"]))
-            syn-p (first (filter #(= "synonym" (:kind %)) (:paragraphs e)))]
-        (is (str/includes? (:text syn-p) "Syn. —"))))
-    (testing "Multi-headword entry Aaronic/Aaronical"
-      (let [e (first (get by-ent ["Aaronical" "Aaronic"]))]
-        (is (= ["Aa·ron′ic" "Aa·ron′ic·al"] (:headwords e)))
-        (is (= 2 (count (:pronunciations e))))))))
+  (if-not (.exists (io/file "data/gcide/CIDE.A"))
+    (println "  [skip] sample-entries-test: data/gcide/CIDE.A not downloaded")
+    (let [unknown (atom {})
+          entries (g/parse-file-entries (io/file "data/gcide/CIDE.A") unknown)
+          by-ent  (group-by :entries entries)]
+      (is (empty? @unknown) "No unknown entities in CIDE.A")
+      (testing "Abacinate has clean typography, pronunciation, and no leading <ent> in body"
+        (let [e (first (get by-ent ["Abacinate"]))
+              p0 (first (:paragraphs e))]
+          (is (some? e))
+          (is (re-matches #"A-\d{6}" (:id e)))
+          (is (= ["A·bac′i·nate"] (:headwords e)))
+          (is (= ["ȧ·băs′ĭ·nāt"] (:pronunciations e)))
+          (is (= ["v. t."] (:pos e)))
+          (is (= ["1913 Webster"] (:sources e)))
+          (is (= ["hw" "A·bac′i·nate"] (first (:body p0))))
+          (is (not (contains? p0 :definitions)) "No redundant duplicated fields on paragraph")))
+      (testing "Abbey groups multi-paragraph definitions, notes, and synonyms"
+        (let [e (first (get by-ent ["Abbey"]))]
+          (is (some? e))
+          (is (= ["Ab′bey"] (:headwords e)))
+          (is (= ["ăb′by\u0306"] (:pronunciations e)))
+          (is (>= (count (:paragraphs e)) 5))
+          (is (some #(= "synonym" (:kind %)) (:paragraphs e)))
+          (is (some #(= "note" (:kind %)) (:paragraphs e)))
+          (is (some #(= "Abbot" %) (:crossrefs e)))
+          (is (some #(= "Cloister" %) (:crossrefs e)))
+          (let [decoded (json/read-str (json/write-str e) :key-fn keyword)]
+            (is (= (:entries e) (:entries decoded)))
+            (is (= (:pronunciations e) (:pronunciations decoded))))))
+      (testing "Abyss drops placeholder pronunciation (<?/) from top-level and renders cleanly"
+        (let [e (first (get by-ent ["Abyss"]))
+              p0 (first (:paragraphs e))]
+          (is (nil? (:pronunciations e)))
+          (is (str/starts-with? (:text p0) "A·byss′, n."))
+          (is (str/includes? (:text p0) "Gr. ? bottomless"))
+          (is (some #(and (vector? %) (= "pr" (first %)) (:missing (second %))) (:body p0)))))
+      (testing "8vo does not absorb the 'A.' letter section header"
+        (let [e (first (get by-ent ["8vo"]))]
+          (is (= 1 (count (:paragraphs e))))))
+      (testing "Em-dashes are normalized in prose"
+        (let [e (first (get by-ent ["Abbey"]))
+              syn-p (first (filter #(= "synonym" (:kind %)) (:paragraphs e)))]
+          (is (str/includes? (:text syn-p) "Syn. —"))))
+      (testing "Multi-headword entry Aaronic/Aaronical"
+        (let [e (first (get by-ent ["Aaronical" "Aaronic"]))]
+          (is (= ["Aa·ron′ic" "Aa·ron′ic·al"] (:headwords e)))
+          (is (= 2 (count (:pronunciations e)))))))))
 
 (deftest scan-patch-helpers-test
   (testing "normalize-pr-str cleans Cyrillic lookalikes and inner hyphens"
@@ -120,42 +122,78 @@
       (is (true? (:pr_inherited (nth out 1))))
       (is (nil? (:pronunciations (nth out 2))))))
 
-  (testing "Apple Dictionary XML and StarDict binary export on 50 real entries"
-    (let [entries   (ex/prepare-entries {:limit 50 :patches-jsonl nil})
+  (testing "Apple Dictionary XML and StarDict binary export (self-contained with homographs & diacritics)"
+    (let [entries   [{:id "C-1"
+                      :entries ["Conquer"]
+                      :pronunciations ["kŏṉ′kẽr"]
+                      :paragraphs [{:kind "head"
+                                    :body [["hw" "Con′quer"] " " ["pr" "(kŏṉ′kẽr)"] ", " ["pos" "v. t."] " "
+                                           ["vmorph" "[" ["pos" "imp. & p. p."] " " ["conjf" "Conquered"] "; "
+                                            ["pos" "p. pr. & vb. n."] " " ["conjf" "Conquering"] ".]"] " "
+                                           ["sn" "1."] " " ["def" "To gain by force."]]}
+                                   {:kind "quote"
+                                    :body [["q" "If we be " ["qex" "conquer'd"] "."] " " ["rj" ["qau" "Shak."]]]}]}
+                     {:id "C-2"
+                      :entries ["Conquer"]
+                      :pronunciations ["kŏṉ′kẽr"]
+                      :paragraphs [{:kind "head"
+                                    :body [["hw" "Con′quer"] ", " ["pos" "v. i."] " "
+                                           ["def" "To prevail."]]}]}
+                     {:id "A-1"
+                      :entries ["Aërobic"]
+                      :pronunciations ["ā′ẽr·ō′bĭk"]
+                      :paragraphs [{:kind "head"
+                                    :body [["hw" "A″ër·o′bic"] " " ["pr" "(ā′ẽr·ō′bĭk)"] ", " ["pos" "a."] " "
+                                           ["fld" "(Biol.)"] " " ["def" "Living in air."]]}]}]
           tmp-root  (.toFile (java.nio.file.Files/createTempDirectory "webster-export-test" (make-array java.nio.file.attribute.FileAttribute 0)))
           tmp-apple (io/file tmp-root "apple_dict")
           tmp-sd    (io/file tmp-root "stardict")
           ares      (ex/export-apple-dict! entries (.getAbsolutePath tmp-apple))
           sres      (ex/export-stardict! entries (.getAbsolutePath tmp-sd))]
-      (is (= 50 (:entries ares)))
-      (is (>= (:index-terms ares) 50))
+      (is (= 3 (:entries ares)))
+      (is (>= (:index-terms ares) 5))
       ;; Verify Apple Dictionary XML is 100% well-formed XML
       (with-open [r (io/reader (io/file tmp-apple "Webster1913.xml") :encoding "UTF-8")]
         (let [doc (xml/parse r)]
           (is (= :dictionary (keyword (name (:tag doc)))))))
-      ;; Verify StarDict files exist and offsets/lengths round-trip cleanly
-      (is (= 50 (:wordcount sres)))
+      ;; Verify StarDict merges Conquer homographs (3 entries -> 2 unique headwords)
+      (is (= 2 (:wordcount sres)))
+      ;; Synonyms include Conquered, Conquering, and ASCII-folded Aerobic
+      (is (= 3 (:synwordcount sres)))
       (is (.exists (io/file tmp-sd "webster1913.ifo")))
       (is (.exists (io/file tmp-sd "webster1913.idx")))
       (is (.exists (io/file tmp-sd "webster1913.syn")))
       (is (.exists (io/file tmp-sd "webster1913.dict")))
-      ;; Read first entry from .idx and slice .dict to verify binary framing
+      (is (.exists (io/file tmp-sd "webster1913.css")))
+      ;; Read entries from .idx and slice .dict to verify binary framing & clean StarDict HTML
       (with-open [din (java.io.DataInputStream. (io/input-stream (io/file tmp-sd "webster1913.idx")))]
-        (let [baos (java.io.ByteArrayOutputStream.)]
-          (loop []
-            (let [b (.readByte din)]
-              (when-not (zero? b)
-                (.write baos b)
-                (recur))))
-          (let [word (String. (.toByteArray baos) "UTF-8")
-                off  (.readInt din)
-                len  (.readInt din)
-                raf  (java.io.RandomAccessFile. (io/file tmp-sd "webster1913.dict") "r")
-                buf  (byte-array len)]
-            (try
-              (.seek raf off)
-              (.readFully raf buf)
-              (let [html (String. buf "UTF-8")]
-                (is (not (str/blank? word)))
-                (is (str/starts-with? html "<div class=\"entry\">")))
-              (finally (.close raf)))))))))
+        (let [read-entry (fn []
+                           (let [baos (java.io.ByteArrayOutputStream.)]
+                             (loop []
+                               (let [b (.readByte din)]
+                                 (when-not (zero? b)
+                                   (.write baos b)
+                                   (recur))))
+                             (let [word (String. (.toByteArray baos) "UTF-8")
+                                   off  (.readInt din)
+                                   len  (.readInt din)
+                                   raf  (java.io.RandomAccessFile. (io/file tmp-sd "webster1913.dict") "r")
+                                   buf  (byte-array len)]
+                               (try
+                                 (.seek raf off)
+                                 (.readFully raf buf)
+                                 [word (String. buf "UTF-8")]
+                                 (finally (.close raf))))))
+              [w1 h1] (read-entry)
+              [w2 h2] (read-entry)]
+          (is (= "Aërobic" w1))
+          (is (= "Conquer" w2))
+          (is (str/starts-with? h1 "<div class=\"entry\">"))
+          (is (not (str/includes? h1 "<h1 class=\"title\">")))
+          (is (str/includes? h1 "Biology"))
+          ;; Conquer merges both homographs with <hr class="homograph-sep"/> and uses no <ol>
+          (is (str/includes? h2 "<hr class=\"homograph-sep\"/>"))
+          (is (not (str/includes? h2 "<ol")))
+          (is (not (str/includes? h2 "<h1 class=\"title\">")))
+          (is (str/includes? h2 "<b class=\"sn\">1.</b>"))
+          (is (str/includes? h2 "—&#160;Shakespeare")))))))
