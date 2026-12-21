@@ -592,8 +592,7 @@
         "sd"       (str "<span class=\"sd\">" (inner) "</span>")
         "def"      (str "<span class=\"def\">" (inner) "</span>")
         "as"       (str "<span class=\"as\">" (inner) "</span>")
-        "ex"       (str "<i class=\"ex\">" (inner) "</i>")
-        "xex"      (str "<i class=\"ex\">" (inner) "</i>")
+        ("ex" "xex" "uex") (str "<i class=\"ex\">" (inner) "</i>")
         "qex"      (str "<i class=\"qex\">" (inner) "</i>")
         "q"        (str "<span class=\"q\">" (inner) "</span>")
         "qau"      (str "<cite class=\"au\">—&#160;" (escape-xml (format-author (g/node->text node))) "</cite>")
@@ -1200,54 +1199,136 @@
                  (str/join ", " rendered)
                  "</div>")}))
 
-(defn- group-word-match?
-  "True if `s` (case-insensitive) matches one of `group-words` (allowing simple plural/verb inflections)."
+(defn- match-group-word
+  "If `s` (case-insensitive) matches one of `group-words` (including common English
+   plurals/verb inflections like `-s`, `-es`, `-ed`, `-d`, `-ing`, doubled final consonant),
+   return the matched canonical group word; otherwise nil."
   [s group-words]
   (let [k (-> (or s "") str/trim str/lower-case (str/replace #"^to\s+" ""))]
-    (or (contains? group-words k)
-        (some #(or (= k (str % "s"))
-                   (= k (str % "es"))
-                   (= k (str % "ed"))
-                   (= k (str % "d")))
-              group-words))))
+    (when-not (str/blank? k)
+      (or (get group-words k)
+          (some (fn [w]
+                  (let [stem-e (when (str/ends-with? w "e") (subs w 0 (dec (count w))))
+                        last-c (when (pos? (count w)) (subs w (dec (count w))))]
+                    (when (or (= k (str w "s"))
+                              (= k (str w "es"))
+                              (= k (str w "ed"))
+                              (= k (str w "d"))
+                              (= k (str w "ing"))
+                              (and stem-e (or (= k (str stem-e "ed"))
+                                              (= k (str stem-e "ing"))))
+                              (and last-c (or (= k (str w last-c "ed"))
+                                              (= k (str w last-c "ing")))))
+                      w)))
+                group-words)))))
+
+(def ^:private lead-opener-re
+  "Matches a sentence-opening frame phrase right before a compared group word,
+   e.g. `A `, `An `, `The `, `To `, `We `, `We are `, `We speak of a person as `,
+   `On the contrary, an `, `By `, etc."
+  #"(?i)^(?:(?:On the contrary|On the other hand|In like manner|Again|Also),\s+)?(?:(?:A|An|The|To|By|In|Of|One|We|That|This|It|Things|Men|Persons)\b[^.;:]{0,36}\s+)?$")
+
+(defn- split-at-last-sentence-boundary
+  "Given a string node `s` immediately preceding a matched group word:
+   - If `s` ends right after sentence-ending punctuation (`. `, `.” `, etc.), return `[s \"\"]`.
+   - If `s` contains a sentence boundary followed by a short opener phrase matching `lead-opener-re`
+     (e.g. `\"... things done. An \"`), return `[\"... things done.\" \"An \"]`.
+   - If `s` itself IS a short opener at the very start of the essay (`essay-start?`), return `[\"\" s]`.
+   Otherwise return nil."
+  [^String s essay-start?]
+  (when (string? s)
+    (cond
+      ;; Ends directly with sentence punctuation + whitespace
+      (re-find #"[.!?][”\"’']?\s*$" s)
+      [s ""]
+
+      ;; Contains sentence boundary + short opener phrase (e.g. "... done. An ")
+      :else
+      (if-let [m (re-find #"(?s)^(.*[.!?][”\"’']?)\s+([A-Z][^.;:]{0,44}\s+)$" s)]
+        (let [before (nth m 1)
+              opener (nth m 2)]
+          (when (re-matches lead-opener-re opener)
+            [before opener]))
+        ;; Very start of essay: e.g. " An " or " To " or " We speak of a man as "
+        (when (and essay-start?
+                   (let [t (str/triml s)]
+                     (and (<= (count t) 45)
+                          (re-find #"^[A-Z]" t)
+                          (re-matches lead-opener-re t))))
+          ["" (str/triml s)])))))
 
 (defn- render-essay-body
   "Render a synonym discrimination essay, splitting into clean paragraphs before each sentence
-   that opens with one of the compared `group-words` (styling that lead-in word in semibold italic)."
+   that opens with one of the compared `group-words` (directly or after a short opener like
+   `An `, `A `, `The `, `To `, `We `, `We are `, `We speak of a person as `, `On the contrary, an `),
+   and styling that lead-in word in semibold italic."
   [body-nodes group-words link-fn]
-  (let [;; Walk nodes and split into paragraph vectors
+  (let [lead-tags #{"ex" "xex" "uex" "ets" "er" "it" "i"}
         paras
         (loop [xs       (seq body-nodes)
                paras    []
                curr     []
+               seen     #{}
                sent-end? true]
           (if-not xs
             (cond-> paras (seq curr) (conj curr))
-            (let [n (first xs)
-                  t (node-tag n)]
+            (let [n  (first xs)
+                  t  (node-tag n)
+                  nx (second xs)
+                  nt (node-tag nx)]
               (cond
-                ;; Inline emphasis/cross-ref node right after a sentence boundary
-                (and sent-end?
-                     (#{"ex" "xex" "er" "it" "i"} t)
+                ;; Case 1: String node followed immediately by a matched group word node
+                ;; e.g. `"... things done. An "` + `["xex" "instance"]`
+                (and (string? n)
+                     (contains? lead-tags nt)
                      (seq group-words)
-                     (group-word-match? (g/node->text n) group-words))
-                (let [lead-node ["syn-lead" (g/node->text n)]]
-                  (if (seq curr)
-                    (recur (next xs) (conj paras curr) [lead-node] false)
-                    (recur (next xs) paras [lead-node] false)))
+                     (let [matched (match-group-word (g/node->text nx) group-words)]
+                       (and matched
+                            (let [essay-start? (and (empty? paras) (empty? curr))
+                                  sp (split-at-last-sentence-boundary n essay-start?)]
+                              (and sp
+                                   (let [[_ opener] sp]
+                                     ;; Direct sentence start (`opener` blank) always splits;
+                                     ;; frame-phrase start (`An `, `We `, etc.) splits on first appearance of that word
+                                     (or (str/blank? opener)
+                                         (not (contains? seen matched)))))))))
+                (let [matched      (match-group-word (g/node->text nx) group-words)
+                      essay-start? (and (empty? paras) (empty? curr))
+                      [before opener] (split-at-last-sentence-boundary n essay-start?)
+                      curr'        (cond-> curr (not (str/blank? before)) (conj (str/trimr before)))
+                      lead-node    ["syn-lead" (g/node->text nx)]
+                      new-para     (cond-> []
+                                     (not (str/blank? opener)) (conj opener)
+                                     true (conj lead-node))]
+                  (recur (nnext xs)
+                         (cond-> paras (seq curr') (conj curr'))
+                         new-para
+                         (conj seen matched)
+                         false))
 
-                ;; String node: check if it ends with sentence-ending punctuation
+                ;; Case 2: Matched group word directly at sentence boundary (no intervening string)
+                (and sent-end?
+                     (contains? lead-tags t)
+                     (seq group-words)
+                     (match-group-word (g/node->text n) group-words))
+                (let [matched   (match-group-word (g/node->text n) group-words)
+                      lead-node ["syn-lead" (g/node->text n)]]
+                  (if (seq curr)
+                    (recur (next xs) (conj paras curr) [lead-node] (conj seen matched) false)
+                    (recur (next xs) paras [lead-node] (conj seen matched) false)))
+
+                ;; Case 3: Plain string node
                 (string? n)
-                (let [trimmed (str/trimr n)
+                (let [trimmed    (str/trimr n)
                       ends-sent? (boolean (re-find #"[.!?][”\"’']?$" trimmed))]
-                  (recur (next xs) paras (conj curr n)
+                  (recur (next xs) paras (conj curr n) seen
                          (if (str/blank? trimmed) sent-end? ends-sent?)))
 
-                ;; Any other tag: keep in current paragraph
+                ;; Case 4: Any other node
                 :else
-                (let [txt (str/trimr (g/node->text n))
+                (let [txt        (str/trimr (g/node->text n))
                       ends-sent? (boolean (re-find #"[.!?][”\"’']?$" txt))]
-                  (recur (next xs) paras (conj curr n) ends-sent?))))))
+                  (recur (next xs) paras (conj curr n) seen ends-sent?))))))
         render-essay-node
         (fn [n]
           (let [t (node-tag n)]
@@ -1257,7 +1338,7 @@
 
               ;; Inside a synonym essay, `<er>` on one of the compared words should be calm italic,
               ;; not loud accent small-caps
-              (and (= t "er") (seq group-words) (group-word-match? (g/node->text n) group-words))
+              (and (= t "er") (seq group-words) (match-group-word (g/node->text n) group-words))
               (str "<i class=\"ex\">" (escape-xml (g/node->text n)) "</i>")
 
               :else
@@ -1269,6 +1350,30 @@
                       paras)]
     (when (seq p-htmls)
       (str "<div class=\"syn-essay\">" (apply str p-htmls) "</div>"))))
+
+(defn- syn-is-group-heading?
+  "True when `<syn>` is actually the comma-separated group heading for a following `<usage>`
+   essay (e.g. `Abolish`: `Syn. — To <er>Abolish</er>, <er>Repeal</er>, ...`) rather than
+   a semicolon-separated synonym list."
+  [syn-chs]
+  (let [txt (str/trim (g/node->text (into ["p"] syn-chs)))]
+    (and (some #(= "er" (node-tag %)) syn-chs)
+         (str/includes? txt ",")
+         (not (str/includes? txt ";"))
+         (<= (count txt) 160))))
+
+(defn- strip-syn-prefix
+  "Strip leading `<b>Syn.</b> — ` from `<syn>` children."
+  [syn-chs]
+  (let [v (vec syn-chs)
+        v (if (and (seq v) (vector? (first v)) (= "b" (first (first v)))
+                   (re-matches #"(?i)syn\.?" (str/trim (g/node->text (first v)))))
+            (subvec v 1)
+            v)
+        v (if (and (seq v) (string? (first v)))
+            (assoc v 0 (str/replace (first v) #"^\s*[—–-]+\s*" ""))
+            v)]
+    v))
 
 (defn- split-syn-inline-essay
   "Some `<syn>` nodes contain BOTH a semicolon list AND an inline essay separated by ` — `
@@ -1292,11 +1397,7 @@
         (if (and (> (count full-txt) 180)
                  (not (str/includes? (subs full-txt 0 (min 90 (count full-txt))) ";"))
                  (some #(= "er" (node-tag %)) (take 6 v)))
-          ;; Strip leading `<b>Syn.</b> — ` and treat whole thing as an essay
-          (let [v' (if (and (seq v) (vector? (first v)) (= "b" (first (first v))))
-                     (subvec v 1)
-                     v)]
-            [nil v'])
+          [nil (strip-syn-prefix v)]
           [v nil])))))
 
 (defn- render-synonym-section
@@ -1311,17 +1412,21 @@
             (let [body (:body p)
                   syn-node   (first (filter #(= "syn" (node-tag %)) body))
                   usage-node (first (filter #(= "usage" (node-tag %)) body))
-                  ;; Any extra nodes besides syn/usage/separator strings
                   syn-chs    (when syn-node
                                (if (map? (second syn-node)) (nnext syn-node) (rest syn-node)))
-                  [list-nodes inline-essay] (when syn-chs (split-syn-inline-essay syn-chs))
-                  essay-nodes (cond
-                                usage-node (if (map? (second usage-node)) (nnext usage-node) (rest usage-node))
-                                inline-essay inline-essay
-                                :else nil)
+                  usage-chs  (when usage-node
+                               (if (map? (second usage-node)) (nnext usage-node) (rest usage-node)))
+                  ;; Check if `<syn>` itself is the group heading for `<usage>` (e.g. Abolish, Abettor)
+                  syn-as-hdr? (and syn-chs usage-chs (syn-is-group-heading? syn-chs))
+                  [list-nodes inline-essay] (when (and syn-chs (not syn-as-hdr?))
+                                              (split-syn-inline-essay syn-chs))
+                  essay-nodes (or usage-chs inline-essay)
                   list-html  (when (seq list-nodes) (render-syn-list-html list-nodes link-fn))
                   essay-html (when (seq essay-nodes)
-                               (let [[hdr-nodes body-nodes] (split-essay-heading essay-nodes)]
+                               (let [[hdr-nodes body-nodes]
+                                     (if syn-as-hdr?
+                                       [(strip-syn-prefix syn-chs) essay-nodes]
+                                       (split-essay-heading essay-nodes))]
                                  (if hdr-nodes
                                    (let [{:keys [html words]} (render-essay-heading hdr-nodes self-set link-fn)
                                          body-html (render-essay-body body-nodes words link-fn)]
