@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Clojure CLI
+        uses: DeLaGuardo/setup-clojure@13.4
+        with:
+          cli: latest
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build utilities (xmllint, dictzip, zip)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils dictzip zip
+
+      - name: Cache Clojure dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: clj-${{ runner.os }}-${{ hashFiles('deps.edn') }}
+          restore-keys: clj-${{ runner.os }}-
+
+      - name: Cache GCIDE 0.54
+        uses: actions/cache@v4
+        with:
+          path: data/gcide
+          key: gcide-0.54
+
+      - name: Download GCIDE 0.54 (if not cached)
+        run: make download-gcide
+
+      - name: Run unit tests
+        run: make test
+
+      - name: Build JSONL, Apple Dictionary XML/CSS, and StarDict
+        run: make build
+
+      - name: Validate Apple Dictionary XML
+        run: xmllint --stream --noout out/apple_dict/Webster1913.xml
+
+      - name: Compile Apple .dictionary bundle (pure Python)
+        run: make apple-dict
+
+      - name: Package release artifacts
+        run: |
+          rm -rf dist
+          mkdir -p dist/webster1913-stardict
+
+          # 1. Apple Dictionary (.dictionary bundle)
+          (cd out/apple_dict/objects && zip -r -9 ../../../dist/Webster1913.dictionary.zip Webster1913.dictionary)
+
+          # 2. StarDict 2.4.2 (dictzip-compressed .dict.dz)
+          cp out/stardict/webster1913.ifo out/stardict/webster1913.idx out/stardict/webster1913.syn out/stardict/webster1913.dict dist/webster1913-stardict/
+          dictzip dist/webster1913-stardict/webster1913.dict
+          (cd dist && zip -r -9 webster1913-stardict.zip webster1913-stardict)
+          rm -rf dist/webster1913-stardict
+
+          # 3. Canonical 1913 Webster JSONL (gzipped)
+          gzip -9 -c out/webster1913.jsonl > dist/webster1913.jsonl.gz
+
+          # 4. Checksums
+          (cd dist && sha256sum Webster1913.dictionary.zip webster1913-stardict.zip webster1913.jsonl.gz > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: webster1913-dist
+          path: dist/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ### Webster's Revised Unabridged Dictionary (1913)
+
+            Built automatically from GCIDE 0.54 + 100% Archive.org scan recovery (`patches/scan_patches.jsonl.gz`).
+
+            #### Downloads
+            - **`Webster1913.dictionary.zip`** — macOS Apple Dictionary bundle. Unzip and move `Webster1913.dictionary` into `~/Library/Dictionaries/`, then enable *Webster's 1913 Unabridged* in `Dictionary.app` Settings.
+            - **`webster1913-stardict.zip`** — StarDict 2.4.2 (`dictzip`-compressed `.dict.dz`) for KOReader, GoldenDict, PocketBook, and Android/Linux readers.
+            - **`webster1913.jsonl.gz`** — Complete 113,983-entry structured 1913 Webster corpus in JSONL format.
+          files: |
+            dist/Webster1913.dictionary.zip
+            dist/webster1913-stardict.zip
+            dist/webster1913.jsonl.gz
+            dist/SHA256SUMS.txt

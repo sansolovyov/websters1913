@@ -1,8 +1,11 @@
 # Build & runtime outputs
 out/
+dist/
 .cpcache/
 .nrepl-port
 .dir-locals.el
+__pycache__/
+*.pyc
 __pycache__/
 *.pyc
 

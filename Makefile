@@ -1,4 +1,4 @@
-SHELL := /bin/zsh
+SHELL := /bin/sh
 GCIDE_URL := https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.xz
 
 .PHONY: help download-gcide test test-apple-dict build apple-dict install-apple-dict clean
@@ -14,10 +14,16 @@ help:
 	@echo "  make clean               Remove generated out/ artifacts"
 
 download-gcide:
-	mkdir -p data
-	curl -fL "$(GCIDE_URL)" -o data/gcide-0.54.tar.xz
-	tar -xJf data/gcide-0.54.tar.xz -C data
-	mv data/gcide-0.54 data/gcide
+	@if [ -f data/gcide/CIDE.A ]; then \
+		echo "data/gcide already exists, skipping download."; \
+	else \
+		mkdir -p data && \
+		curl -fL "$(GCIDE_URL)" -o data/gcide-0.54.tar.xz && \
+		rm -rf data/gcide-0.54 data/gcide && \
+		tar -xJf data/gcide-0.54.tar.xz -C data && \
+		mv data/gcide-0.54 data/gcide && \
+		rm -f data/gcide-0.54.tar.xz; \
+	fi
 
 test:
 	clojure -M:test
