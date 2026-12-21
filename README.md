@@ -24,7 +24,7 @@ The complete scan recovery dataset is committed directly in [`patches/scan_patch
 
 ### Prerequisites
 - [Clojure CLI](https://clojure.org/guides/install_clojure) + Java 17+
-- On macOS (to compile `.dictionary`): `make download-ddk`
+- Python 3.10+ (standard library only, to compile `.dictionary` on Linux or macOS)
 
 ### Build Everything
 
@@ -39,13 +39,13 @@ make test
 make build
 ```
 
-### Compile & Install macOS Apple Dictionary
+### Compile & Install Apple Dictionary (`.dictionary`)
 
 ```sh
-# One-time: fetch Dictionary Development Kit
-make download-ddk
+# Compile out/apple_dict/objects/Webster1913.dictionary (works on Linux and macOS)
+make apple-dict
 
-# Compile and install into ~/Library/Dictionaries/Webster1913.dictionary
+# Or compile and install into ~/Library/Dictionaries/Webster1913.dictionary (macOS)
 make install-apple-dict
 ```
 
@@ -61,6 +61,8 @@ Then restart `Dictionary.app` (`Cmd+Q` and reopen) and enable **Webster's 1913 U
 | `src/export.clj` | 1913 filter, sibling pronunciation inheritance, editorial XHTML/CSS renderer, Apple Dictionary & StarDict 2.4.2 exporters |
 | `src/build.clj` | CLI entry point for `clojure -M:build` |
 | `src/gcide_test.clj` | Unit tests covering entities, Greek transliteration, SGML edge cases, patch application, and StarDict ordering |
+| `scripts/build_apple_dict.py` | Pure-Python cross-platform Apple `.dictionary` compiler (`Body.data`, `KeyText.*`, `EntryID.*`, binary `Info.plist`) |
+| `scripts/test_build_apple_dict.py` | Unit & round-trip tests for the `.dictionary` compiler |
 | `patches/scan_patches.jsonl.gz` | Pre-recovered 1913 scan patches (all 1,675 pages, gzip-compressed) |
 
 ## Re-running Scan Recovery (Optional)

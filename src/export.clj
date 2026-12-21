@@ -2057,15 +2057,15 @@
 (def ^:private apple-makefile
   (str/join
     "\n"
-    ["DICT_NAME = \"Webster1913\""
+    ["DICT_NAME = Webster1913"
      "DICT_SRC_PATH = Webster1913.xml"
      "CSS_PATH = Webster1913.css"
      "PLIST_PATH = Webster1913.plist"
-     "DICT_BUILD_TOOL_DIR ?= ../../tools/Dictionary-Development-Kit"
-     "DICT_BUILD_TOOL_BIN = \"$(DICT_BUILD_TOOL_DIR)/bin\""
+     "PYTHON ?= python3"
+     "BUILD_SCRIPT ?= ../../scripts/build_apple_dict.py"
      ""
      "all:"
-     "\t\"$(DICT_BUILD_TOOL_BIN)/build_dict.sh\" $(DICT_NAME) $(DICT_SRC_PATH) $(CSS_PATH) $(PLIST_PATH)"
+     "\t$(PYTHON) \"$(BUILD_SCRIPT)\" $(DICT_NAME) $(DICT_SRC_PATH) $(CSS_PATH) $(PLIST_PATH) -o objects"
      ""
      "install: all"
      "\tmkdir -p \"$(HOME)/Library/Dictionaries\""
@@ -2076,7 +2076,7 @@
      "\trm -rf objects"]))
 
 (defn export-apple-dict!
-  "Export `entries` to an Apple Dictionary Development Kit source bundle in `out-dir`:
+  "Export `entries` to an Apple Dictionary source bundle in `out-dir`:
    Webster1913.xml, Webster1913.css, Webster1913.plist, Makefile."
   [entries out-dir]
   (let [dir (io/file out-dir)

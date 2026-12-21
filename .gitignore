@@ -3,10 +3,11 @@ out/
 .cpcache/
 .nrepl-port
 .dir-locals.el
+__pycache__/
+*.pyc
 
-# Downloaded source corpora & third-party build tools (see Makefile)
+# Downloaded source corpora (see Makefile)
 data/
-tools/
 
 # Local design mockups & OS files
 1/

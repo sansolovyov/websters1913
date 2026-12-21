@@ -1,17 +1,16 @@
 SHELL := /bin/zsh
 GCIDE_URL := https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.xz
-DDK_REPO  := https://github.com/SebastianSzturo/Dictionary-Development-Kit.git
 
-.PHONY: help download-gcide download-ddk test build apple-dict install-apple-dict clean
+.PHONY: help download-gcide test test-apple-dict build apple-dict install-apple-dict clean
 
 help:
 	@echo "Targets:"
 	@echo "  make download-gcide      Download & extract GCIDE 0.54 into data/gcide/"
-	@echo "  make download-ddk        Clone Apple Dictionary Development Kit into tools/"
 	@echo "  make test                Run unit test suite"
+	@echo "  make test-apple-dict     Run Python .dictionary compiler tests"
 	@echo "  make build               Build JSONL, Apple Dictionary XML/CSS, and StarDict"
-	@echo "  make apple-dict          Compile out/apple_dict/objects/Webster1913.dictionary (macOS)"
-	@echo "  make install-apple-dict  Compile & install into ~/Library/Dictionaries/"
+	@echo "  make apple-dict          Compile out/apple_dict/objects/Webster1913.dictionary (Linux/macOS)"
+	@echo "  make install-apple-dict  Compile & install into ~/Library/Dictionaries/ (macOS)"
 	@echo "  make clean               Remove generated out/ artifacts"
 
 download-gcide:
@@ -20,12 +19,12 @@ download-gcide:
 	tar -xJf data/gcide-0.54.tar.xz -C data
 	mv data/gcide-0.54 data/gcide
 
-download-ddk:
-	mkdir -p tools
-	git clone --depth 1 "$(DDK_REPO)" tools/Dictionary-Development-Kit
-
 test:
 	clojure -M:test
+	python3 -m unittest -v scripts/test_build_apple_dict.py
+
+test-apple-dict:
+	python3 -m unittest -v scripts/test_build_apple_dict.py
 
 build:
 	clojure -M:build
