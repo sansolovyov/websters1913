@@ -713,6 +713,11 @@
       (str/replace #"(?:[,\.\s]|&amp;|&#160;|(?<!&[A-Za-z0-9#]{1,10});)+$" "")
       str/trim))
 
+(defn- plain-html-target?
+  "True for targets (`:stardict`, `:kobo`) that must degrade cleanly with CSS 2.1 or zero CSS."
+  [target]
+  (boolean (#{:stardict :kobo} target)))
+
 (defn- render-vmorph-structured
   "Render a `<vmorph>` node as structured `<span class=\"infl-item\">` pairs with
    form FIRST (bold serif) and expanded grammatical label SECOND (muted sans),
@@ -721,7 +726,7 @@
   (let [chs (strip-outer-brackets-nodes
               (if (map? (second vmorph-node)) (nnext vmorph-node) (rest vmorph-node)))
         has-conjf? (some #(= "conjf" (node-tag %)) chs)
-        sd? (= target :stardict)]
+        sd? (plain-html-target? target)]
     (if-not has-conjf?
       ;; Rare fallback if a vmorph has no <conjf>
       (let [s (trim-infl-forms-html (render-node vmorph-node link-fn))]
@@ -804,7 +809,7 @@
   [plu-node prefix link-fn target]
   (let [chs (if (map? (second plu-node)) (nnext plu-node) (rest plu-node))
         has-plw? (some #(= "plw" (node-tag %)) chs)
-        sd? (= target :stardict)]
+        sd? (plain-html-target? target)]
     (if-not has-plw?
       (let [s (trim-infl-forms-html
                 (str (when-not (str/blank? prefix) (str (escape-xml prefix) " "))
@@ -874,7 +879,7 @@
 (defn- render-header-block
   "Render the entry header (headword line, pronunciation + POS meta line, inflections line)."
   [hdr-nodes inh-pr link-fn target]
-  (let [sd?      (= target :stardict)
+  (let [sd?      (plain-html-target? target)
         ;; Partition header nodes into headwords, pronunciations, POS, inflections, and extra text
         foreign? (some #(and (string? %) (str/includes? % "‖")) hdr-nodes)
         mhw-node (first (filter #(= "mhw" (node-tag %)) hdr-nodes))
@@ -987,7 +992,7 @@
       (str "<div class=\"quote-row\">"
            "<span class=\"quote-text\">" q-html "</span>"
            (when-not (str/blank? au-html)
-             (str (when (= target :stardict) " ")
+             (str (when (plain-html-target? target) " ")
                   "<span class=\"quote-au\">" au-html "</span>"))
            "</div>"))))
 
@@ -1022,7 +1027,7 @@
   "Render one sense (`{:sn ... :nodes [...] :quotes [...]}`).
    Uses `<div>` instead of `<ol><li>` so CSS-less StarDict readers never show double numbering."
   [{:keys [sn nodes quotes]} link-fn target]
-  (let [sd?       (= target :stardict)
+  (let [sd?       (plain-html-target? target)
         text-html (render-sense-nodes nodes link-fn)
         q-htmls   (keep #(render-quote-row % link-fn target) quotes)
         quotes-el (when (seq q-htmls)
@@ -1557,7 +1562,7 @@
   "Render `wordform` paragraphs (`Related Forms`), splitting `—`-separated `<wf>` forms
    into clean flex items (or dot-separated items for StarDict)."
   [paragraphs link-fn target]
-  (let [sd? (= target :stardict)
+  (let [sd? (plain-html-target? target)
         items
         (mapcat
           (fn [p]
@@ -1701,7 +1706,7 @@
         body-node (into ["p"] (:body p0))
         forms (->> (g/find-tags body-node #{"plw" "conjf"})
                    (map g/node->text)
-                   (map #(-> % (str/replace #"[·′″‖]" "") str/trim))
+                   (map #(-> % (str/replace #"[·′″‖\"*`]" "") str/trim))
                    (remove #(or (str/blank? %) (< (count %) 2) (> (count %) 50))))
         entry-set (set (map str/lower-case (:entries entry)))]
     (vec (distinct (remove #(contains? entry-set (str/lower-case %)) forms)))))
@@ -2374,6 +2379,42 @@
       (.replace "ß" "ss")
       (.replace "ø" "o")  (.replace "Ø" "O")))
 
+(defn- group-entries-by-primary
+  "Merge homographs sharing the exact same primary headword (preserving entry order)
+   and collect deduplicated synonyms (variant headwords, inflections, and ASCII-folded
+   aliases for diacritic headwords)."
+  [entries]
+  (let [by-key (java.util.LinkedHashMap.)]
+    (doseq [e entries]
+      (let [primary (or (first (:entries e)) (:id e))
+            ^java.util.ArrayList bucket (or (.get by-key primary)
+                                            (let [b (java.util.ArrayList.)]
+                                              (.put by-key primary b)
+                                              b))]
+        (.add bucket e)))
+    (vec
+      (for [^java.util.Map$Entry kv (.entrySet by-key)]
+        (let [primary    (.getKey kv)
+              homographs (vec (.getValue kv))
+              prim-lc    (str/lower-case primary)
+              raw-syns   (concat
+                           (mapcat #(rest (:entries %)) homographs)
+                           (mapcat entry-inflections homographs)
+                           (let [folded (strip-diacritics-ascii primary)]
+                             (when-not (= (str/lower-case folded) prim-lc)
+                               [folded])))
+              syns       (loop [xs (seq raw-syns) seen #{prim-lc} acc []]
+                           (if-not xs
+                             acc
+                             (let [s  (str/trim (str (first xs)))
+                                   lc (str/lower-case s)]
+                               (if (or (str/blank? s) (contains? seen lc))
+                                 (recur (next xs) seen acc)
+                                 (recur (next xs) (conj seen lc) (conj acc s))))))]
+          {:primary primary
+           :homographs homographs
+           :syns syns})))))
+
 (defn export-stardict!
   "Export `entries` to StarDict 2.4.2 format in `out-dir`:
    webster1913.ifo, webster1913.idx, webster1913.syn, webster1913.dict (HTML),
@@ -2390,46 +2431,19 @@
         css-file  (io/file dir (str base-name ".css"))
         t0        (System/nanoTime)
         link-fn   (fn [word] (str "bword://" word))
-        ;; Merge homographs sharing the exact same primary headword while preserving entry order
-        grouped   (let [by-key (java.util.LinkedHashMap.)]
-                    (doseq [e entries]
-                      (let [primary (or (first (:entries e)) (:id e))
-                            ^java.util.ArrayList bucket (or (.get by-key primary)
-                                                            (let [b (java.util.ArrayList.)]
-                                                              (.put by-key primary b)
-                                                              b))]
-                        (.add bucket e)))
-                    (vec (for [^java.util.Map$Entry kv (.entrySet by-key)]
-                           [(.getKey kv) (vec (.getValue kv))])))
+        grouped   (group-entries-by-primary entries)
         records   (transient [])]
     (.mkdirs dir)
     (spit css-file stardict-css)
     ;; Step 1: write .dict sequentially and collect idx + syn metadata
     (with-open [dict-out (BufferedOutputStream. (FileOutputStream. dict-file))]
       (let [offset (atom 0)]
-        (doseq [[primary homographs] grouped]
-          (let [html      (str/join "<hr class=\"homograph-sep\"/>"
-                                    (map #(render-entry-html % link-fn {:target :stardict}) homographs))
-                hbytes    (.getBytes ^String html StandardCharsets/UTF_8)
-                off       @offset
-                len       (alength hbytes)
-                prim-lc   (str/lower-case primary)
-                raw-syns  (concat
-                            (mapcat #(rest (:entries %)) homographs)
-                            (mapcat entry-inflections homographs)
-                            ;; Add ASCII-folded alias if primary headword has diacritics/ligatures
-                            (let [folded (strip-diacritics-ascii primary)]
-                              (when-not (= (str/lower-case folded) prim-lc)
-                                [folded])))
-                ;; Deduplicate synonyms (case-insensitive against primary & each other within this article)
-                syns      (loop [xs (seq raw-syns) seen #{prim-lc} acc []]
-                            (if-not xs
-                              acc
-                              (let [s  (str/trim (str (first xs)))
-                                    lc (str/lower-case s)]
-                                (if (or (str/blank? s) (contains? seen lc))
-                                  (recur (next xs) seen acc)
-                                  (recur (next xs) (conj seen lc) (conj acc s))))))]
+        (doseq [{:keys [primary homographs syns]} grouped]
+          (let [html   (str/join "<hr class=\"homograph-sep\"/>"
+                                 (map #(render-entry-html % link-fn {:target :stardict}) homographs))
+                hbytes (.getBytes ^String html StandardCharsets/UTF_8)
+                off    @offset
+                len    (alength hbytes)]
             (.write dict-out hbytes)
             (swap! offset + len)
             (conj! records {:word primary
@@ -2483,3 +2497,266 @@
          :idx-mb (/ (Math/round (/ (.length idx-file) 10485.76)) 100.0)
          :dict-mb (/ (Math/round (/ (.length dict-file) 10485.76)) 100.0)
          :elapsed-sec (/ (Math/round (/ (- (System/nanoTime) t0) 1e7)) 100.0)}))))
+
+;;; ============================================================================
+;;; 5. MDict Exporter (.txt + .css + title/description -> mdict-utils .mdx/.mdd)
+;;; ============================================================================
+
+(def ^:private mdict-css
+  "Full modern light + dark editorial stylesheet for MDict readers (GoldenDict-ng,
+   DictTango, Eudic, MDict), scoped under `.w1913` so it never clashes with app chrome."
+  (str/join
+    "\n"
+    ["@charset \"UTF-8\";"
+     ""
+     ".w1913 {"
+     "  --bg: #F6F2E9;"
+     "  --fg: #201D18;"
+     "  --fg-head: #181510;"
+     "  --fg-strong: #201D18;"
+     "  --fg-secondary: #4A453C;"
+     "  --fg-quote: #3A362F;"
+     "  --fg-pos: #5E584D;"
+     "  --fg-muted: #6F685C;"
+     "  --fg-author: #6F685C;"
+     "  --fg-syn: #2F2B24;"
+     "  --syn-underline: #CFC6B5;"
+     "  --syn-sep: #A29A8B;"
+     "  --accent: #8E3A1E;"
+     "  --accent-hover: #6E2A12;"
+     "  --mark: #8E3A1E;"
+     "  --border: #E2DBCC;"
+     "  --serif: 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, serif;"
+     "  --sans: 'Source Sans 3', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;"
+     "  background-color: var(--bg);"
+     "  color: var(--fg);"
+     "  font-family: var(--serif);"
+     "  font-size: 16px;"
+     "  line-height: 1.6;"
+     "  padding: 18px 22px 24px;"
+     "  border-radius: 6px;"
+     "}"
+     ""
+     "@media (prefers-color-scheme: dark) {"
+     "  .w1913 {"
+     "    --bg: #1A1917;"
+     "    --fg: #ECE6DB;"
+     "    --fg-head: #F4EFE6;"
+     "    --fg-strong: #F2EDE3;"
+     "    --fg-secondary: #C3BCAF;"
+     "    --fg-quote: #BDB6A9;"
+     "    --fg-pos: #B9B2A5;"
+     "    --fg-muted: #8F897E;"
+     "    --fg-author: #9C968A;"
+     "    --fg-syn: #D2CBBF;"
+     "    --syn-underline: #4A463F;"
+     "    --syn-sep: #5A564E;"
+     "    --accent: #E2AC67;"
+     "    --accent-hover: #F3C589;"
+     "    --mark: #D9826A;"
+     "    --border: #2E2C28;"
+     "  }"
+     "}"
+     ""
+     "body.night .w1913, .night_mode .w1913, [data-theme=\"dark\"] .w1913 {"
+     "  --bg: #1A1917;"
+     "  --fg: #ECE6DB;"
+     "  --fg-head: #F4EFE6;"
+     "  --fg-strong: #F2EDE3;"
+     "  --fg-secondary: #C3BCAF;"
+     "  --fg-quote: #BDB6A9;"
+     "  --fg-pos: #B9B2A5;"
+     "  --fg-muted: #8F897E;"
+     "  --fg-author: #9C968A;"
+     "  --fg-syn: #D2CBBF;"
+     "  --syn-underline: #4A463F;"
+     "  --syn-sep: #5A564E;"
+     "  --accent: #E2AC67;"
+     "  --accent-hover: #F3C589;"
+     "  --mark: #D9826A;"
+     "  --border: #2E2C28;"
+     "}"
+     ""
+     ".w1913 .entry { max-width: 720px; margin-bottom: 18px; }"
+     ".w1913 .entry:last-child { margin-bottom: 0; }"
+     ".w1913 hr.homograph-sep { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }"
+     ".w1913 .entry-head { margin-bottom: 4px; }"
+     ".w1913 .hw-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; line-height: 1.12; }"
+     ".w1913 .hw { font-size: 30px; font-weight: 600; letter-spacing: -0.015em; color: var(--fg-head); }"
+     ".w1913 .foreign { color: var(--fg-muted); font-size: 20px; margin-right: 4px; }"
+     ".w1913 .hw-sep { color: var(--fg-muted); font-size: 22px; }"
+     ".w1913 .mhw-pr { font-size: 16px; color: var(--fg-secondary); margin-left: 6px; font-weight: 400; }"
+     ".w1913 .meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-top: 8px; }"
+     ".w1913 .pr { font-size: 16px; color: var(--fg-secondary); letter-spacing: 0.01em; }"
+     ".w1913 .pr.inherited { opacity: 0.82; }"
+     ".w1913 .pos { font-family: var(--sans); font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-pos); }"
+     ".w1913 .infl-line { display: flex; flex-wrap: wrap; column-gap: 24px; row-gap: 6px; align-items: baseline; margin-top: 9px; line-height: 1.45; color: var(--fg-secondary); }"
+     ".w1913 .infl-item { display: inline-flex; align-items: baseline; gap: 8px; }"
+     ".w1913 .infl-forms { font-size: 15.5px; color: var(--fg-secondary); }"
+     ".w1913 .infl-pos { font-family: var(--sans); font-size: 12.5px; color: var(--fg-muted); }"
+     ".w1913 .infl-note { flex-basis: 100%; font-size: 13.5px; color: var(--fg-muted); }"
+     ".w1913 .conjf, .w1913 .plw { font-weight: 600; color: var(--fg-strong); }"
+     ".w1913 .infl-line .pr { font-size: 13.5px; color: var(--fg-muted); }"
+     ".w1913 .sec { margin-top: 20px; padding-top: 13px; border-top: 1px solid var(--border); }"
+     ".w1913 .sec-origin { margin-top: 16px; padding-top: 12px; }"
+     ".w1913 .sec-label { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-muted); margin-bottom: 6px; }"
+     ".w1913 .ety-body { font-size: 14px; line-height: 1.62; color: var(--fg-secondary); }"
+     ".w1913 .ets { font-style: italic; }"
+     ".w1913 .grk { font-family: 'New Athena Unicode', 'Gentium Plus', var(--serif); }"
+     ".w1913 .senses { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 20px; }"
+     ".w1913 .sense.numbered { display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; }"
+     ".w1913 .sense.single { display: block; }"
+     ".w1913 .sn { font-family: var(--sans); font-size: 14px; font-weight: 700; color: var(--accent); padding-top: 3px; }"
+     ".w1913 .sense-text { font-size: 16.5px; line-height: 1.58; color: var(--fg); }"
+     ".w1913 .def { color: var(--fg); }"
+     ".w1913 .ex { font-style: italic; color: var(--fg-strong); }"
+     ".w1913 .as { color: var(--fg-secondary); }"
+     ".w1913 .as .ex { color: var(--fg-strong); }"
+     ".w1913 .fld { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--fg-muted); margin-right: 4px; }"
+     ".w1913 .mark { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--mark); margin-left: 4px; }"
+     ".w1913 .sd { font-family: var(--sans); font-size: 12.5px; font-weight: 700; color: var(--accent); }"
+     ".w1913 .quotes { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-left: 20px; }"
+     ".w1913 .quote-row { font-size: 14.5px; line-height: 1.55; color: var(--fg-quote); }"
+     ".w1913 .quote-text { color: var(--fg-quote); }"
+     ".w1913 .qex { font-style: italic; color: var(--fg-strong); }"
+     ".w1913 .quote-au { margin-left: 0.35em; }"
+     ".w1913 .au { font-family: var(--serif); font-style: normal; font-weight: 400; color: var(--fg-author); white-space: nowrap; }"
+     ".w1913 .sense-text .rj { margin-left: 0.3em; }"
+     ".w1913 .sec-body { display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); }"
+     ".w1913 .sec-syn .sec-body { gap: 0; color: var(--fg-syn); }"
+     ".w1913 .syn-list { margin: 0; font-size: 15.5px; line-height: 1.75; color: var(--fg-syn); }"
+     ".w1913 .syn-see { margin: 6px 0 0; font-size: 14px; color: var(--fg-muted); }"
+     ".w1913 .syn-sep { color: var(--syn-sep); user-select: none; }"
+     ".w1913 .sec-syn a.syn-link { color: var(--fg-syn); text-decoration: underline; text-decoration-color: var(--syn-underline); text-underline-offset: 4px; }"
+     ".w1913 .sec-syn a.syn-link:hover { color: var(--accent); text-decoration-color: var(--accent); }"
+     ".w1913 .syn-group { margin: 22px 0 0; font-size: 17.5px; font-weight: 600; line-height: 1.35; color: var(--fg-strong); }"
+     ".w1913 .syn-group a.syn-link { color: var(--fg-strong); }"
+     ".w1913 .syn-self { color: var(--fg-strong); }"
+     ".w1913 .syn-essay { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; font-size: 15.5px; line-height: 1.65; color: var(--fg-syn); }"
+     ".w1913 .syn-para { margin: 0; }"
+     ".w1913 i.syn-lead { font-style: italic; font-weight: 600; color: var(--fg-strong); }"
+     ".w1913 .phrase-list { gap: 0; }"
+     ".w1913 .phrase-intro { font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); margin-bottom: 10px; }"
+     ".w1913 .phrase-item { padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 1.58; color: var(--fg); }"
+     ".w1913 .phrase-item:first-child { padding-top: 2px; }"
+     ".w1913 .phrase-item:last-child { border-bottom: none; padding-bottom: 0; }"
+     ".w1913 .wf-list { flex-direction: row; flex-wrap: wrap; column-gap: 24px; row-gap: 6px; align-items: baseline; }"
+     ".w1913 .wf-item { font-size: 15px; color: var(--fg-secondary); }"
+     ".w1913 .col, .w1913 .col b, .w1913 .wf { font-weight: 600; color: var(--fg-strong); }"
+     ".w1913 .spn { font-style: italic; }"
+     ".w1913 .sc { font-variant-caps: small-caps; letter-spacing: 0.03em; }"
+     ".w1913 a.er { color: var(--accent); text-decoration: none; font-variant-caps: small-caps; letter-spacing: 0.04em; }"
+     ".w1913 a.er:hover { color: var(--accent-hover); text-decoration: underline; }"
+     ".w1913 .unk { color: var(--fg-muted); }"
+     ".w1913 .p { margin: 0 0 8px 0; }"]))
+
+(defn export-mdict!
+  "Export `entries` to MDict source format in `out-dir`:
+   webster1913.txt (MDX `</>` source), webster1913.css, assets/webster1913.css (for .mdd),
+   title.html, description.html. Compile with `mdict-utils` (`mdict -a`)."
+  [entries out-dir & {:keys [base-name bookname]
+                      :or   {base-name "webster1913"
+                             bookname "Webster's 1913 Unabridged Dictionary"}}]
+  (let [dir        (io/file out-dir)
+        assets-dir (io/file dir "assets")
+        txt-file   (io/file dir (str base-name ".txt"))
+        css-name   (str base-name ".css")
+        t0         (System/nanoTime)
+        link-fn    (fn [word] (str "entry://" word))
+        grouped    (group-entries-by-primary entries)
+        prim-lc-set (set (map #(str/lower-case (:primary %)) grouped))
+        seen-redirs (java.util.HashSet.)
+        redir-count (atom 0)]
+    (.mkdirs assets-dir)
+    (spit (io/file dir css-name) mdict-css)
+    (spit (io/file assets-dir css-name) mdict-css)
+    (spit (io/file dir "title.html") bookname)
+    (spit (io/file dir "description.html")
+          "<p><b>Webster's Revised Unabridged Dictionary (1913)</b> — built from GCIDE 0.54 (1913 Webster + Supplement layer) enhanced with high-resolution Archive.org scan recovery.</p>")
+    (with-open [w (io/writer txt-file :encoding "UTF-8")]
+      (doseq [{:keys [primary homographs syns]} grouped]
+        (let [body (str/join "<hr class=\"homograph-sep\"/>"
+                             (map #(render-entry-html % link-fn {:target :mdict}) homographs))
+              ;; Strip any accidental newlines so MDict record is a crisp single line
+              body (str/replace body #"[\r\n]+" " ")]
+          (.write w primary)
+          (.write w "\n")
+          (.write w "<link rel=\"stylesheet\" type=\"text/css\" href=\"")
+          (.write w css-name)
+          (.write w "\"/><div class=\"w1913\">")
+          (.write w body)
+          (.write w "</div>\n</>\n")
+          ;; Emit @@@LINK redirects for variants, inflections, and diacritic aliases
+          ;; that do not collide with an existing primary headword
+          (doseq [s syns]
+            (let [lc (str/lower-case s)]
+              (when (and (not (contains? prim-lc-set lc))
+                         (.add seen-redirs lc))
+                (swap! redir-count inc)
+                (.write w s)
+                (.write w "\n@@@LINK=")
+                (.write w primary)
+                (.write w "\n</>\n")))))))
+    {:out-dir out-dir
+     :wordcount (count grouped)
+     :redirects @redir-count
+     :txt-mb (/ (Math/round (/ (.length txt-file) 10485.76)) 100.0)
+     :elapsed-sec (/ (Math/round (/ (- (System/nanoTime) t0) 1e7)) 100.0)}))
+
+;;; ============================================================================
+;;; 6. Kobo Exporter (`dictgen` `.df` dictfile -> dicthtml-webster1913.zip)
+;;; ============================================================================
+
+(defn- sanitize-df-line
+  "Clean a headword/variant line for `pgaskin/dictutil` `dictgen` `.df` format
+   (no newlines, quotes, angle brackets, or leading control sigils)."
+  [^String s]
+  (-> (or s "")
+      (str/replace #"[\r\n]+" " ")
+      (str/replace #"[\"`<>]" "")
+      str/trim))
+
+(defn export-kobo!
+  "Export `entries` to `pgaskin/dictutil` `dictgen` `.df` format in `out-dir`:
+   webster1913.df. Compile to `dicthtml-webster1913.zip` via `dictgen`."
+  [entries out-dir & {:keys [base-name]
+                      :or   {base-name "webster1913"}}]
+  (let [dir      (io/file out-dir)
+        df-file  (io/file dir (str base-name ".df"))
+        t0       (System/nanoTime)
+        grouped  (group-entries-by-primary entries)
+        var-cnt  (atom 0)]
+    (.mkdirs dir)
+    (with-open [w (io/writer df-file :encoding "UTF-8")]
+      (doseq [{:keys [primary homographs syns]} grouped]
+        (let [hw   (sanitize-df-line primary)
+              body (str/join "<hr/>"
+                             (map #(render-entry-html % nil {:target :kobo}) homographs))
+              ;; Make headword, inflections, section labels bold for Kobo's CSS-less WebKit popup
+              body (-> body
+                       (str/replace #"[\r\n]+" " ")
+                       (str/replace #"<span class=\"hw\">([^<]+)</span>" "<span class=\"hw\"><b>$1</b></span>")
+                       (str/replace #"<span class=\"conjf\">([^<]+)</span>" "<span class=\"conjf\"><b>$1</b></span>")
+                       (str/replace #"<span class=\"plw\">([^<]+)</span>" "<span class=\"plw\"><b>$1</b></span>")
+                       (str/replace #"<div class=\"sec-label\">([^<]+)</div>" "<div class=\"sec-label\"><small><b>$1</b></small></div>")
+                       (str/replace #"<div class=\"syn-group\">" "<div class=\"syn-group\"><b>")
+                       (str/replace #"</div><div class=\"syn-essay\">" "</b></div><div class=\"syn-essay\">"))]
+          (when-not (str/blank? hw)
+            (.write w "@ ")
+            (.write w hw)
+            (.write w "\n")
+            (doseq [s syns]
+              (let [v (sanitize-df-line s)]
+                (when-not (str/blank? v)
+                  (swap! var-cnt inc)
+                  (.write w "& ")
+                  (.write w v)
+                  (.write w "\n"))))
+            (.write w "<html>\n")
+            (.write w body)
+            (.write w "\n\n")))))
+    {:out-dir out-dir
+     :wordcount (count grouped)
+     :variants @var-cnt
+     :df-mb (/ (Math/round (/ (.length df-file) 10485.76)) 100.0)
+     :elapsed-sec (/ (Math/round (/ (- (System/nanoTime) t0) 1e7)) 100.0)}))

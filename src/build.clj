@@ -1,7 +1,8 @@
 (ns build
   "End-to-end CLI builder:
    GCIDE 0.54 (`data/gcide`) + scan patches (`patches/scan_patches.jsonl.gz`)
-   -> `out/gcide.jsonl`, `out/webster1913.jsonl`, `out/apple_dict/`, `out/stardict/`."
+   -> `out/gcide.jsonl`, `out/webster1913.jsonl`, `out/apple_dict/`, `out/stardict/`,
+      `out/mdict/`, `out/kobo/`."
   (:require [clojure.java.io :as io]
             [export :as ex]
             [gcide :as g]))
@@ -19,17 +20,23 @@
     (if skip-gcide?
       (println "Reusing existing out/gcide.jsonl...")
       (do
-        (println "1/4 Parsing GCIDE 0.54 -> out/gcide.jsonl ...")
+        (println "1/6 Parsing GCIDE 0.54 -> out/gcide.jsonl ...")
         (println "   " (g/export-jsonl! "data/gcide" "out/gcide.jsonl"))))
 
-    (println "2/4 Filtering 1913 Webster + applying scan patches + inheriting pronunciations...")
+    (println "2/6 Filtering 1913 Webster + applying scan patches + inheriting pronunciations...")
     (let [entries (ex/prepare-entries {})]
       (println "   " (ex/write-prepared-jsonl! entries "out/webster1913.jsonl"))
 
-      (println "3/4 Exporting Apple Dictionary source -> out/apple_dict/ ...")
+      (println "3/6 Exporting Apple Dictionary source -> out/apple_dict/ ...")
       (println "   " (ex/export-apple-dict! entries "out/apple_dict"))
 
-      (println "4/4 Exporting StarDict 2.4.2 -> out/stardict/ ...")
-      (println "   " (ex/export-stardict! entries "out/stardict")))
+      (println "4/6 Exporting StarDict 2.4.2 -> out/stardict/ ...")
+      (println "   " (ex/export-stardict! entries "out/stardict"))
+
+      (println "5/6 Exporting MDict source -> out/mdict/ ...")
+      (println "   " (ex/export-mdict! entries "out/mdict"))
+
+      (println "6/6 Exporting Kobo dictfile -> out/kobo/ ...")
+      (println "   " (ex/export-kobo! entries "out/kobo")))
 
     (println "Done.")))

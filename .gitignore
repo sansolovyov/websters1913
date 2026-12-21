@@ -6,11 +6,10 @@ dist/
 .dir-locals.el
 __pycache__/
 *.pyc
-__pycache__/
-*.pyc
 
-# Downloaded source corpora (see Makefile)
+# Downloaded source corpora & external tools (see Makefile)
 data/
+tools/
 
 # Local design mockups & OS files
 1/

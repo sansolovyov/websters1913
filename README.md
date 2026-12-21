@@ -1,6 +1,6 @@
 # Webster's Revised Unabridged Dictionary (1913)
 
-A clean, high-fidelity digital edition of *Webster's Revised Unabridged Dictionary (1913)* built in Clojure, with **Apple Dictionary (`.dictionary`)**, **StarDict 2.4.2**, and canonical **JSONL** exports.
+A clean, high-fidelity digital edition of *Webster's Revised Unabridged Dictionary (1913)* built in Clojure, with **Apple Dictionary (`.dictionary`)**, **MDict (`.mdx`/`.mdd`)**, **StarDict 2.4.2**, **Kobo (`dicthtml-*.zip`)**, and canonical **JSONL** exports.
 
 ## Why This Exists
 
@@ -25,6 +25,7 @@ The complete scan recovery dataset is committed directly in [`patches/scan_patch
 ### Prerequisites
 - [Clojure CLI](https://clojure.org/guides/install_clojure) + Java 17+
 - Python 3.10+ (standard library only, to compile `.dictionary` on Linux or macOS)
+- Optional: `mdict-utils` (`pip install mdict-utils`) for MDict `.mdx`/`.mdd`, and [`dictgen`](https://github.com/pgaskin/dictutil/releases) for Kobo `.zip`
 
 ### Build Everything
 
@@ -35,18 +36,23 @@ make download-gcide
 # 2. Run tests
 make test
 
-# 3. Parse GCIDE, apply scan patches, and export JSONL + Apple Dictionary + StarDict
+# 3. Parse GCIDE, apply scan patches, and export JSONL + Apple Dict, StarDict, MDict & Kobo sources
 make build
 ```
 
-### Compile & Install Apple Dictionary (`.dictionary`)
+### Compile Ready-to-Use Dictionaries
 
 ```sh
-# Compile out/apple_dict/objects/Webster1913.dictionary (works on Linux and macOS)
+# Apple Dictionary (works on Linux and macOS)
 make apple-dict
-
 # Or compile and install into ~/Library/Dictionaries/Webster1913.dictionary (macOS)
 make install-apple-dict
+
+# MDict (.mdx + .mdd with full light/dark CSS for GoldenDict-ng, DictTango, Eudic)
+make mdict
+
+# Kobo eReader (dicthtml-webster1913.zip via dictgen)
+make kobo
 ```
 
 Then restart `Dictionary.app` (`Cmd+Q` and reopen) and enable **Webster's 1913 Unabridged** in *Settings*. Both light (warm paper) and dark (warm charcoal) themes are supported natively via `DCSDictionaryUseSystemAppearance`.
@@ -58,7 +64,7 @@ Then restart `Dictionary.app` (`Cmd+Q` and reopen) and enable **Webster's 1913 U
 | `src/gcide.clj` | GCIDE 0.54 SGML→XML normalizer, 241-entity Unicode mapper, polytonic Greek transliterator, Hiccup IR & JSONL exporter |
 | `src/scan_patch.clj` | Archive.org JP2 tile extractor, VLM prompt/response parser, diacritic normalizer, and patch applicator |
 | `src/gemini_batch.clj` | Resumable Gemini Batch API client used to run full-volume scan recovery (1,675 pages) |
-| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, editorial XHTML/CSS renderer, Apple Dictionary & StarDict 2.4.2 exporters |
+| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, editorial XHTML/CSS renderer, Apple Dictionary, StarDict 2.4.2, MDict & Kobo exporters |
 | `src/build.clj` | CLI entry point for `clojure -M:build` |
 | `src/gcide_test.clj` | Unit tests covering entities, Greek transliteration, SGML edge cases, patch application, and StarDict ordering |
 | `scripts/build_apple_dict.py` | Pure-Python cross-platform Apple `.dictionary` compiler (`Body.data`, `KeyText.*`, `EntryID.*`, binary `Info.plist`) |
