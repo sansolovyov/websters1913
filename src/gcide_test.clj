@@ -214,4 +214,54 @@
           (is (= 2 (:wordcount kres)))
           (is (= 3 (:variants kres)))
           (is (str/includes? kdf "@ Conquer\n& Conquered\n& Conquering\n<html>\n"))
-          (is (str/includes? kdf "@ Aërobic\n& Aerobic\n<html>\n")))))))
+          (is (str/includes? kdf "@ Aërobic\n& Aerobic\n<html>\n"))))))
+
+  (testing "Synonym essays split semicolon-delimited definitions (Attack) and edge-case headings"
+    (let [entries [{:id "A-1"
+                    :entries ["Attack"]
+                    :paragraphs [{:kind "head" :body [["hw" "At·tack′"] ", " ["pos" "v. t."] " " ["def" "To assail."]]}
+                                 {:kind "synonym"
+                                  :body [["syn" ["b" "Syn."] " — To " ["er" "Attack"] ", " ["er" "Assail"] ", " ["er" "Assault"] ", " ["er" "Invade"] "."]
+                                         " "
+                                         ["usage" " These words all denote a violent onset; " ["xex" "attack"] " being generic. To "
+                                          ["xex" "attack"] " is to commence; to " ["xex" "assail"] " is to strike suddenly; to "
+                                          ["xex" "assault"] " is to leap upon; to " ["xex" "invade"] " is to enter by force. Thus, men "
+                                          ["xex" "attack"] " and " ["xex" "assail"] " in different ways."]]}]}
+                   {:id "C-1"
+                    :entries ["Courage"]
+                    :paragraphs [{:kind "head" :body [["hw" "Cour′age"] ", " ["pos" "n."] " " ["def" "Bravery."]]}
+                                 {:kind "synonym"
+                                  :body [["syn" ["b" "Syn."] " — Heroism; bravery."]
+                                         " "
+                                         ["usage" " See " ["er" "Heroism"] ". — " ["er" "Courage"] ", " ["er" "Bravery"] ". "
+                                          ["xex" "Courage"] " meets danger. " ["xex" "Bravery"] " is daring."]]}]}
+                   {:id "I-1"
+                    :entries ["Innuendo"]
+                    :paragraphs [{:kind "head" :body [["hw" "In″nu·en′do"] ", " ["pos" "n."] " " ["def" "Hint."]]}
+                                 {:kind "synonym"
+                                  :body [["syn" ["b" "Syn."] " — Hint; allusion; — " ["er" "Innuendo"] ", " ["er" "Insinuation"] "."]
+                                         " "
+                                         ["usage" " An " ["xex" "innuendo"] " is oblique. An " ["xex" "insinuation"] " winds in."]]}]}
+                   {:id "D-1"
+                    :entries ["Addict"]
+                    :paragraphs [{:kind "head" :body [["hw" "Ad·dict′"] ", " ["pos" "v. t."] " " ["def" "To devote."]]}
+                                 {:kind "synonym"
+                                  :body [["syn" ["b" "Syn."] " — " ["er" "Addict"] ", " ["er" "Consecrate"] ", " ["er" "Dedicate"] ". "
+                                          ["xex" "Consecrate"] " and " ["xex" "dedicate"] " express devotion; as, "
+                                          ["xex" "consecrated"] " to the church; " ["xex" "dedicated"] " to God."]]}]}]
+          tmp-root (.toFile (java.nio.file.Files/createTempDirectory "webster-syn-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+          _        (ex/export-apple-dict! entries (.getAbsolutePath tmp-root))
+          xml-str  (slurp (io/file tmp-root "Webster1913.xml"))]
+      ;; Attack splits into 6 paragraphs: intro + 4 lead words + closing "Thus, ..."
+      (is (str/includes? xml-str "<p class=\"syn-para\">To <i class=\"syn-lead\">attack</i> is to commence;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">assail</i> is to strike suddenly;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">assault</i> is to leap upon;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">invade</i> is to enter by force.</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">Thus, men <i class=\"ex\">attack</i> and <i class=\"ex\">assail</i> in different ways.</p>"))
+      ;; Courage extracts leading `See Heroism.` and splits heading + paragraphs
+      (is (str/includes? xml-str "<p class=\"syn-see\">See <a class=\"er\" href=\"x-dictionary:d:Heroism\">Heroism</a>.</p>"))
+      (is (str/includes? xml-str "<div class=\"syn-group\"><span class=\"syn-self\">Courage</span>, <a class=\"syn-link\" href=\"x-dictionary:d:bravery\">bravery</a></div>"))
+      ;; Innuendo splits trailing ` — Innuendo, Insinuation.` into group heading
+      (is (str/includes? xml-str "<div class=\"syn-group\"><span class=\"syn-self\">Innuendo</span>, <a class=\"syn-link\" href=\"x-dictionary:d:insinuation\">insinuation</a></div>"))
+      ;; Addict does NOT split `; dedicated to God.` inside `; as, ...`
+      (is (not (str/includes? xml-str "<i class=\"syn-lead\">dedicated</i>"))))))
