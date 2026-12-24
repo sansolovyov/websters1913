@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>English</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.local.dictionary.Webster1913</string>
+  <key>CFBundleName</key>
+  <string>Webster's 1913 Unabridged</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>DCSDictionaryCopyright</key>
+  <string>Public Domain (Webster's Revised Unabridged Dictionary, 1913; GCIDE 0.54 + scan recovery).</string>
+  <key>DCSDictionaryManufacturerName</key>
+  <string>C. &amp; G. Merriam Co. (1913)</string>
+  <key>DCSDictionaryFrontMatterReferenceID</key>
+  <string>front_back_matter</string>
+  <key>DCSDictionaryUseSystemAppearance</key>
+  <true/>
+</dict>
+</plist>

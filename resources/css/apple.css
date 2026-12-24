@@ -1,0 +1,485 @@
+@charset "UTF-8";
+@namespace d url(http://www.apple.com/DTDs/DictionaryService-1.0.rng);
+
+:root {
+  color-scheme: light dark;
+  --bg: #F6F2E9;
+  --fg: #201D18;
+  --fg-head: #181510;
+  --fg-strong: #201D18;
+  --fg-secondary: #4A453C;
+  --fg-quote: #3A362F;
+  --fg-pos: #5E584D;
+  --fg-muted: #6F685C;
+  --fg-author: #6F685C;
+  --fg-syn: #2F2B24;
+  --syn-underline: #CFC6B5;
+  --syn-sep: #A29A8B;
+  --accent: #8E3A1E;
+  --accent-hover: #6E2A12;
+  --mark: #8E3A1E;
+  --border: #E2DBCC;
+  --serif: 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, serif;
+  --sans: 'Source Sans 3', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1A1917;
+    --fg: #ECE6DB;
+    --fg-head: #F4EFE6;
+    --fg-strong: #F2EDE3;
+    --fg-secondary: #C3BCAF;
+    --fg-quote: #BDB6A9;
+    --fg-pos: #B9B2A5;
+    --fg-muted: #8F897E;
+    --fg-author: #9C968A;
+    --fg-syn: #D2CBBF;
+    --syn-underline: #4A463F;
+    --syn-sep: #5A564E;
+    --accent: #E2AC67;
+    --accent-hover: #F3C589;
+    --mark: #D9826A;
+    --border: #2E2C28;
+  }
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  padding: 20px 26px 28px;
+}
+
+html.apple_client-panel,
+html.apple_client-panel body {
+  background-color: transparent;
+  padding: 10px 14px 16px;
+  font-size: 14.5px;
+}
+
+d\:entry {
+  display: block;
+}
+
+.entry {
+  max-width: 720px;
+  margin-bottom: 28px;
+}
+
+h1.title { display: none; }
+
+/* === Header === */
+.entry-head {
+  margin-bottom: 4px;
+}
+
+h2.hw-line {
+  margin: 0;
+  font-weight: 400;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  line-height: 1.12;
+}
+
+.hw {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--fg-head);
+}
+
+html.apple_client-panel .hw {
+  font-size: 22px;
+}
+
+.foreign {
+  color: var(--fg-muted);
+  font-size: 20px;
+  margin-right: 4px;
+}
+
+.hw-sep { color: var(--fg-muted); font-size: 22px; }
+.mhw-pr { font-size: 16px; color: var(--fg-secondary); margin-left: 6px; font-weight: 400; }
+
+.meta-sep, .infl-sep, .wf-sep, .infl-br, .paren { display: none; }
+
+p.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  margin: 8px 0 0;
+}
+
+.pr {
+  font-size: 16px;
+  color: var(--fg-secondary);
+  letter-spacing: 0.01em;
+}
+
+.pr.inherited { opacity: 0.82; }
+
+em.pos {
+  font-family: var(--sans);
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-pos);
+}
+
+p.infl-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 24px;
+  row-gap: 6px;
+  align-items: baseline;
+  margin: 9px 0 0;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+
+.infl-item {
+  display: inline;
+}
+
+.infl-forms {
+  font-size: 15.5px;
+  color: var(--fg-secondary);
+}
+
+small.infl-pos {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  margin-left: 4px;
+}
+
+.infl-note {
+  flex-basis: 100%;
+  font-size: 13.5px;
+  color: var(--fg-muted);
+}
+
+b.conjf, b.plw {
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+p.infl-line .pr { font-size: 13.5px; color: var(--fg-muted); }
+.plu i { font-family: var(--sans); font-style: normal; font-size: 12.5px; color: var(--fg-muted); }
+
+/* === Sections (Origin, Synonyms, Phrases, Note) === */
+.sec {
+  margin-top: 20px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+
+.sec-origin {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+h3.sec-label {
+  margin: 0 0 6px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+p.ety-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--fg-secondary);
+}
+
+.ets { font-style: italic; }
+.grk { font-family: 'New Athena Unicode', 'Gentium Plus', var(--serif); }
+
+/* === Senses === */
+.senses {
+  margin: 18px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+ol.senses-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+ol.senses-list > li.sense.numbered {
+  position: relative;
+  padding-left: 32px;
+  margin: 0 0 20px 0;
+}
+
+ol.senses-list > li.sense.numbered:last-child {
+  margin-bottom: 0;
+}
+
+ol.senses-list > li.sense.numbered::before {
+  content: attr(data-sn);
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 28px;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.sense.single {
+  margin: 0 0 20px 0;
+}
+
+.sense.single:last-child {
+  margin-bottom: 0;
+}
+
+p.sense-text {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.58;
+  color: var(--fg);
+}
+
+html.apple_client-panel p.sense-text {
+  font-size: 14.5px;
+  line-height: 1.52;
+}
+
+.def { color: var(--fg); }
+.ex { font-style: italic; color: var(--fg-strong); }
+.as { color: var(--fg-secondary); }
+.as .ex { color: var(--fg-strong); }
+
+small.fld {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  margin-right: 4px;
+}
+
+small.mark {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--mark);
+  margin-left: 4px;
+}
+
+small.fld i, small.mark i { font-style: normal; }
+
+b.sd {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* === Quotes === */
+blockquote.quotes {
+  margin: 12px 0 0;
+  padding: 0 0 0 20px;
+  border: 0;
+}
+
+p.quote-row {
+  margin: 0 0 6px 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--fg-quote);
+}
+
+p.quote-row:last-child {
+  margin-bottom: 0;
+}
+
+.quote-text {
+  color: var(--fg-quote);
+}
+
+.qex { font-style: italic; color: var(--fg-strong); }
+
+.quote-au {
+  margin-left: 0.15em;
+}
+
+cite.au {
+  font-family: var(--serif);
+  font-style: normal;
+  font-weight: 400;
+  color: var(--fg-author);
+  white-space: nowrap;
+}
+
+p.sense-text .rj {
+  margin-left: 0.3em;
+}
+
+/* === Extra sections === */
+.sec-body {
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--fg-secondary);
+}
+
+p.sec-item { margin: 0 0 8px 0; }
+p.sec-item:last-child { margin-bottom: 0; }
+
+.sec-syn .sec-body {
+  color: var(--fg-syn);
+}
+
+p.syn-list {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: var(--fg-syn);
+}
+
+p.syn-see {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--fg-muted);
+}
+
+.syn-sep {
+  color: var(--syn-sep);
+  user-select: none;
+}
+
+.sec-syn a.syn-link {
+  color: var(--fg-syn);
+  text-decoration: underline;
+  text-decoration-color: var(--syn-underline);
+  text-underline-offset: 4px;
+}
+
+.sec-syn a.syn-link:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
+h4.syn-group {
+  margin: 22px 0 0;
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg-strong);
+}
+
+h4.syn-group a.syn-link {
+  color: var(--fg-strong);
+}
+
+.syn-self {
+  color: var(--fg-strong);
+}
+
+.syn-essay {
+  margin-top: 14px;
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: var(--fg-syn);
+}
+
+p.syn-para {
+  margin: 0 0 12px 0;
+}
+
+p.syn-para:last-child {
+  margin-bottom: 0;
+}
+
+b.syn-lead, b.syn-lead i {
+  font-style: italic;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+p.phrase-intro {
+  margin: 0 0 10px 0;
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--fg-secondary);
+}
+
+ul.phrase-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+li.phrase-item {
+  margin: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  line-height: 1.58;
+  color: var(--fg);
+}
+
+li.phrase-item:first-child { padding-top: 2px; }
+li.phrase-item:last-child { border-bottom: none; padding-bottom: 0; }
+
+p.wf-list {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 24px;
+  row-gap: 6px;
+  align-items: baseline;
+  font-size: 15px;
+  line-height: 1.58;
+  color: var(--fg-secondary);
+}
+
+.wf-item {
+  font-size: 15px;
+  color: var(--fg-secondary);
+}
+
+b.col, b.wf { font-weight: 600; color: var(--fg-strong); }
+.spn { font-style: italic; }
+.sc { font-variant-caps: small-caps; letter-spacing: 0.03em; }
+
+a.er {
+  color: var(--accent);
+  text-decoration: none;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.04em;
+}
+
+a.er:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.unk { color: var(--fg-muted); }
+.p { margin: 0 0 8px 0; }

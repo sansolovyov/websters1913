@@ -194,7 +194,7 @@
           (is (str/includes? h1 "<small class=\"fld\"><span class=\"paren\">(</span><i>Biology</i><span class=\"paren\">)</span></small>"))
           ;; Conquer merges both homographs with <hr class="homograph-sep"/> and uses semantic <ol>/<li>/<blockquote>
           (is (str/includes? h2 "<hr class=\"homograph-sep\"/>"))
-          (is (str/includes? h2 "<ol class=\"senses-list\"><li class=\"sense numbered\" value=\"1\" data-sn=\"1\">"))
+          (is (str/includes? h2 "<ol class=\"senses-list\"><li class=\"sense numbered\" data-sn=\"1\" value=\"1\">"))
           (is (str/includes? h2 "<blockquote class=\"quotes\"><p class=\"quote-row\">"))
           (is (not (str/includes? h2 "<h1 class=\"title\">")))
           (is (str/includes? h2 "<b class=\"conjf\">Conquered</b>"))
