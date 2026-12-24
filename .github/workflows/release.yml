@@ -61,14 +61,11 @@ jobs:
       - name: Run unit tests
         run: make test
 
-      - name: Build JSONL, Apple Dictionary, StarDict, MDict, and Kobo sources
+      - name: Build JSONL, Apple .dictionary, StarDict, MDict, and Kobo sources
         run: make build
 
       - name: Validate Apple Dictionary XML
         run: xmllint --stream --noout out/apple_dict/Webster1913.xml
-
-      - name: Compile Apple .dictionary bundle (pure Python)
-        run: make apple-dict
 
       - name: Compile MDict (.mdx + .mdd)
         run: make mdict

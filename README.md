@@ -24,7 +24,6 @@ The complete scan recovery dataset is committed directly in [`patches/scan_patch
 
 ### Prerequisites
 - [Clojure CLI](https://clojure.org/guides/install_clojure) + Java 17+
-- Python 3.10+ (standard library only, to compile `.dictionary` on Linux or macOS)
 - Optional: `mdict-utils` (`pip install mdict-utils`) for MDict `.mdx`/`.mdd`, and [`dictgen`](https://github.com/pgaskin/dictutil/releases) for Kobo `.zip`
 
 ### Build Everything
@@ -36,16 +35,14 @@ make download-gcide
 # 2. Run tests
 make test
 
-# 3. Parse GCIDE, apply scan patches, and export JSONL + Apple Dict, StarDict, MDict & Kobo sources
+# 3. Parse GCIDE, apply scan patches, compile Apple .dictionary, and export JSONL + StarDict, MDict & Kobo sources
 make build
 ```
 
-### Compile Ready-to-Use Dictionaries
+### Install & Package Ready-to-Use Dictionaries
 
 ```sh
-# Apple Dictionary (works on Linux and macOS)
-make apple-dict
-# Or compile and install into ~/Library/Dictionaries/Webster1913.dictionary (macOS)
+# Install into ~/Library/Dictionaries/Webster1913.dictionary (macOS)
 make install-apple-dict
 
 # MDict (.mdx + .mdd with full light/dark CSS for GoldenDict-ng, DictTango, Eudic)
@@ -64,11 +61,14 @@ Then restart `Dictionary.app` (`Cmd+Q` and reopen) and enable **Webster's 1913 U
 | `src/gcide.clj` | GCIDE 0.54 SGML→XML normalizer, 241-entity Unicode mapper, polytonic Greek transliterator, Hiccup IR & JSONL exporter |
 | `src/scan_patch.clj` | Archive.org JP2 tile extractor, VLM prompt/response parser, diacritic normalizer, and patch applicator |
 | `src/gemini_batch.clj` | Resumable Gemini Batch API client used to run full-volume scan recovery (1,675 pages) |
-| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, editorial XHTML/CSS renderer, Apple Dictionary, StarDict 2.4.2, MDict & Kobo exporters |
+| `src/abbrevs.clj` | 1913 Webster abbreviation expansion tables (POS, inflections, domains, usage marks, authors) |
+| `src/synonyms.clj` | Synonym list, group heading, and discrimination essay structuring in Hiccup |
+| `src/render.clj` | Shared semantic Hiccup 2 → XHTML renderer used by all 4 dictionary formats |
+| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, Apple Dictionary, StarDict 2.4.2, MDict & Kobo exporters |
+| `src/apple_dict.clj` | Pure-Clojure cross-platform Apple `.dictionary` compiler (`Body.data`, `KeyText.*`, `EntryID.*`, `Info.plist`) |
 | `src/build.clj` | CLI entry point for `clojure -M:build` |
-| `src/gcide_test.clj` | Unit tests covering entities, Greek transliteration, SGML edge cases, patch application, and StarDict ordering |
-| `scripts/build_apple_dict.py` | Pure-Python cross-platform Apple `.dictionary` compiler (`Body.data`, `KeyText.*`, `EntryID.*`, binary `Info.plist`) |
-| `scripts/test_build_apple_dict.py` | Unit & round-trip tests for the `.dictionary` compiler |
+| `src/gcide_test.clj` | Unit & round-trip tests covering GCIDE parsing, patches, Hiccup rendering, all 4 formats, and Apple `.dictionary` compilation |
+| `resources/` | Standalone stylesheets (`css/apple.css`, `css/mdict.css`, `css/stardict.css`) and `apple/Info.plist` |
 | `patches/scan_patches.jsonl.gz` | Pre-recovered 1913 scan patches (all 1,675 pages, gzip-compressed) |
 
 ## Re-running Scan Recovery (Optional)

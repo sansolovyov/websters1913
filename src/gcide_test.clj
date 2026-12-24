@@ -1,12 +1,18 @@
 (ns gcide-test
-  (:require [clojure.data.json :as json]
+  (:require [apple-dict :as ad]
+            [clojure.data.json :as json]
             [clojure.data.xml :as xml]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [export :as ex]
             [gcide :as g]
-            [scan-patch :as sp]))
+            [scan-patch :as sp])
+  (:import [java.io ByteArrayOutputStream]
+           [java.nio ByteBuffer ByteOrder]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file Files]
+           [java.util.zip Inflater]))
 
 (deftest greek-transliteration-test
   (testing "webfont.txt official examples"
@@ -267,3 +273,204 @@
       (is (str/includes? xml-str "<h4 class=\"syn-group\"><span class=\"syn-self\">Innuendo</span>, <a class=\"syn-link\" href=\"x-dictionary:d:insinuation\">insinuation</a></h4>"))
       ;; Addict does NOT split `; dedicated to God.` inside `; as, ...`
       (is (not (str/includes? xml-str "<b class=\"syn-lead\"><i>dedicated</i></b>"))))))
+
+;;; ============================================================================
+;;; Apple Dictionary (.dictionary) Compiler Tests (ported from test_build_apple_dict.py)
+;;; ============================================================================
+
+(defn- read-u32-le ^long [^bytes buf ^long off]
+  (let [bb (doto (ByteBuffer/wrap buf (int off) 4) (.order ByteOrder/LITTLE_ENDIAN))]
+    (bit-and 0xffffffff (long (.getInt bb)))))
+
+(defn- read-i32-le ^long [^bytes buf ^long off]
+  (let [bb (doto (ByteBuffer/wrap buf (int off) 4) (.order ByteOrder/LITTLE_ENDIAN))]
+    (long (.getInt bb))))
+
+(defn- read-u16-le ^long [^bytes buf ^long off]
+  (let [bb (doto (ByteBuffer/wrap buf (int off) 2) (.order ByteOrder/LITTLE_ENDIAN))]
+    (bit-and 0xffff (long (.getShort bb)))))
+
+(defn- zlib-decompress ^bytes [^bytes compressed ^long off ^long len]
+  (let [inf (Inflater.)
+        out (ByteArrayOutputStream.)
+        buf (byte-array 4096)]
+    (try
+      (.setInput inf compressed (int off) (int len))
+      (while (not (.finished inf))
+        (let [cnt (.inflate inf buf)]
+          (when (pos? cnt) (.write out buf 0 cnt))))
+      (.toByteArray out)
+      (finally (.end inf)))))
+
+(defn- decode-apple-bundle
+  "Pure-Clojure decoder for an IDXDictionaryVersion 1 `.dictionary` bundle."
+  [bundle-dir]
+  (let [contents (io/file bundle-dir "Contents")
+        body     (Files/readAllBytes (.toPath (io/file contents "Body.data")))
+        get-body (fn [bid]
+                   (let [pos       (+ 0x40 (long bid))
+                         rec-total (read-u32-le body pos)
+                         plen      (read-u32-le body (+ pos 4))
+                         _         (assert (= rec-total (+ plen 4)))
+                         ulen      (read-u32-le body (+ pos 8))
+                         dec-bytes (zlib-decompress body (+ pos 12) (- plen 4))]
+                     (assert (= (alength dec-bytes) ulen))
+                     (String. dec-bytes StandardCharsets/UTF_8)))
+        walk     (fn [idx-name data-name is-ref?]
+                   (let [idx    (Files/readAllBytes (.toPath (io/file contents idx-name)))
+                         dat    (Files/readAllBytes (.toPath (io/file contents data-name)))
+                         magic  (String. idx 0x40 4 StandardCharsets/US_ASCII)
+                         hsz    (read-u32-le idx 0x44)
+                         flags  (read-u32-le idx 0x48)
+                         max-st (read-u32-le idx 0x4C)
+                         _      (assert (and (= magic "eirt") (= hsz 16) (= flags 0x00010101)))
+                         arr-off (+ 0x40 hsz)
+                         base-at  (fn [i] (read-i32-le idx (+ arr-off (* i 8))))
+                         check-at (fn [i] (read-i32-le idx (+ arr-off (* i 8) 4)))]
+                     (loop [stack [[1 []]] out {}]
+                       (if (empty? stack)
+                         out
+                         (let [[s path] (peek stack)
+                               stack'   (pop stack)
+                               b        (base-at s)]
+                           (if (<= b 0)
+                             (recur stack' out)
+                             (let [out' (if (and (<= b max-st) (= (check-at b) s))
+                                          (let [leaf-b (base-at b)
+                                                _      (assert (neg? leaf-b))
+                                                pos    (+ 0x40 (- leaf-b))
+                                                rtot   (read-u32-le dat pos)
+                                                plen   (read-u32-le dat (+ pos 4))
+                                                _      (assert (= rtot (+ plen 4)))
+                                                pbase  (+ pos 8)
+                                                nrec   (read-u32-le dat pbase)
+                                                recs   (loop [r 0 p (+ pbase 4) acc []]
+                                                         (if (= r nrec)
+                                                           (do (assert (= (- p pbase) plen)) acc)
+                                                           (let [ilen (read-u16-le dat p)
+                                                                 ist  (+ p 2)]
+                                                             (if is-ref?
+                                                               (recur (inc r) (+ ist ilen)
+                                                                      (conj acc (get-body (read-u32-le dat ist))))
+                                                               (let [bid (read-u32-le dat ist)
+                                                                     fl  (read-u16-le dat (+ ist 4))
+                                                                     [q flds]
+                                                                     (loop [fi 0 q (+ ist 6) fs []]
+                                                                       (if (= fi 5)
+                                                                         [q fs]
+                                                                         (let [flen (read-u16-le dat q)
+                                                                               sval (String. dat (int (+ q 2)) (int flen) StandardCharsets/UTF_16LE)]
+                                                                           (recur (inc fi) (+ q 2 flen) (conj fs sval)))))]
+                                                                 (assert (= (- q ist) ilen))
+                                                                 (recur (inc r) (+ ist ilen)
+                                                                        (conj acc [(get-body bid) fl flds])))))))
+                                                kbytes (byte-array (map unchecked-byte path))
+                                                kstr   (String. kbytes StandardCharsets/UTF_16LE)]
+                                            (assoc out kstr recs))
+                                          out)
+                                   next-s (reduce (fn [st byte-val]
+                                                    (let [t (+ b byte-val 1)]
+                                                      (if (and (<= t max-st) (= (check-at t) s))
+                                                        (conj st [t (conj path byte-val)])
+                                                        st)))
+                                                  stack'
+                                                  (range 256))]
+                               (recur next-s out'))))))))]
+    {:plist (ad/read-xml-plist (io/file contents "Info.plist"))
+     :css   (slurp (io/file contents "DefaultStyle.css") :encoding "UTF-8")
+     :keys  (walk "KeyText.index" "KeyText.data" false)
+     :refs  (walk "EntryID.index" "EntryID.data" true)}))
+
+(deftest apple-dict-compiler-test
+  (testing "key normalization and supplementary diacritic/ligature expansion"
+    (is (= "aard wolf" (ad/normalize-key-text "Aard-wolf")))
+    (is (= "aaron's rod" (ad/normalize-key-text "Aaron\u2019s rod")))
+    (is (= "abc" (ad/normalize-key-text "-abc-")))
+    (is (= "a  b" (ad/normalize-key-text "a--b")))
+    (is (= "a b" (ad/normalize-key-text "  A\u00a0B  ")))
+    (is (= "file" (ad/normalize-key-text "\ufb01le")))
+    (is (= "cafe" (ad/supplementary-key-text "caf\u00e9")))
+    (is (= "aesop" (ad/supplementary-key-text "\u00e6sop")))
+    (is (= "oedipus" (ad/supplementary-key-text "\u0153dipus")))
+    (is (= "strasse" (ad/supplementary-key-text "stra\u00dfe")))
+    (is (= "o" (ad/supplementary-key-text "\u00f8"))))
+
+  (testing "empty double-array trie produces valid 64+4096 byte 'eirt' file"
+    (let [tmp (.toFile (Files/createTempDirectory "apple-trie-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+          f   (io/file tmp "empty.index")
+          tr  (ad/make-trie-builder)]
+      (ad/trie-build! tr [])
+      (let [{:keys [size max-state]} (ad/trie-write! tr f)]
+        (is (= (+ 64 4096) size))
+        (is (= 1 max-state)))))
+
+  (testing "synthetic .dictionary bundle round-trip (keys, refs, priority, yomi, anchor, diacritics, plist)"
+    (let [tmp        (.toFile (Files/createTempDirectory "apple-dict-rt" (make-array java.nio.file.attribute.FileAttribute 0)))
+          xml-file   (io/file tmp "test.xml")
+          css-file   (io/file tmp "test.css")
+          plist-file (io/file tmp "test.plist")
+          out-dir    (io/file tmp "out")]
+      (spit xml-file
+            (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                 "<d:dictionary xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:d=\"http://www.apple.com/DTDs/DictionaryService-1.0.rng\">\n"
+                 "<d:entry id=\"front_matter\" d:title=\"Front Matter\">\n"
+                 "  <h1>Test Dict</h1>\n"
+                 "</d:entry>\n"
+                 "<d:entry id=\"e1\" d:title=\"Caf\u00e9\" d:parental-control=\"1\" d:yomi=\"\u304b\u3075\u3047\">\n"
+                 "  <d:index d:value=\"Caf\u00e9\" d:priority=\"2\"/>\n"
+                 "  <d:index d:value=\"co-operate\" d:title=\"Co-operate\" d:anchor=\"sec1\"/>\n"
+                 "  <d:index><d:index_value>\u00c6sop</d:index_value><d:index_title>\u00c6sop</d:index_title></d:index>\n"
+                 "  <p>See <a href=\"x-dictionary:r:e2\">second</a> and <a href=\"x-dictionary:r:e3:com.example.test\">third</a>.</p>\n"
+                 "</d:entry>\n"
+                 "<d:entry id=\"e2\" d:title=\"Second\">\n"
+                 "  <d:index d:value=\"second\"/>\n"
+                 "  <d:index d:value=\"second\"/>\n"
+                 "  <p>Body 2</p>\n"
+                 "</d:entry>\n"
+                 "<d:entry id=\"e3\" d:title=\"Third\">\n"
+                 "  <d:index d:value=\"Stra\u00dfe\"/>\n"
+                 "  <p>Body 3</p>\n"
+                 "</d:entry>\n"
+                 "</d:dictionary>\n"))
+      (spit css-file "body { color: black; }\n")
+      (spit plist-file
+            (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                 "<plist version=\"1.0\">\n"
+                 "<dict>\n"
+                 "  <key>CFBundleDevelopmentRegion</key><string>English</string>\n"
+                 "  <key>CFBundleIdentifier</key><string>com.example.test</string>\n"
+                 "  <key>CFBundleName</key><string>TestDict</string>\n"
+                 "  <key>CFBundleShortVersionString</key><string>1.0</string>\n"
+                 "  <key>DCSDictionaryFrontMatterReferenceID</key><string>front_matter</string>\n"
+                 "</dict>\n"
+                 "</plist>\n"))
+      (let [res     (ad/compile-dictionary! {:dict-name  "TestDict"
+                                             :xml-path   xml-file
+                                             :css-path   css-file
+                                             :plist-path plist-file
+                                             :output-dir out-dir
+                                             :quiet?     true})
+            decoded (decode-apple-bundle (:bundle-path res))]
+        (is (= 1 (get-in decoded [:plist "IDXDictionaryVersion"])))
+        (is (= "com.example.test" (get-in decoded [:plist "CFBundleIdentifier"])))
+        (is (= "body { color: black; }\n" (:css decoded)))
+        (is (= ["aesop" "cafe" "caf\u00e9" "co operate" "second" "strasse" "stra\u00dfe" "\u00e6sop"]
+               (vec (sort (keys (:keys decoded))))))
+        (is (= ["e2" "e3" "front_matter"]
+               (vec (sort (keys (:refs decoded))))))
+        ;; priority (2 << 1 = 4) | parental-control (1) = 5 on Café
+        (let [[body-e1 flags-cafe flds-cafe] (first (get-in decoded [:keys "caf\u00e9"]))]
+          (is (= 5 flags-cafe))
+          (is (= ["caf\u00e9" "Caf\u00e9" "" "" "\u304b\u3075\u3047"] flds-cafe))
+          (is (not (str/includes? body-e1 "<d:index")))
+          (is (str/includes? body-e1 "xmlns:d=\"http://www.apple.com/DTDs/DictionaryService-1.0.rng\"")))
+        ;; anchor & entry_title when index title differs from entry title
+        (let [[_ flags-coop flds-coop] (first (get-in decoded [:keys "co operate"]))]
+          (is (= 1 flags-coop))
+          (is (= ["co operate" "Co-operate" "Caf\u00e9" "sec1" "\u304b\u3075\u3047"] flds-coop)))
+        ;; deduplication & reference bodies
+        (is (= 1 (count (get-in decoded [:keys "second"]))))
+        (is (str/includes? (first (get-in decoded [:refs "e2"])) "Body 2"))
+        (is (str/includes? (first (get-in decoded [:refs "e3"])) "Body 3"))
+        (is (str/includes? (first (get-in decoded [:refs "front_matter"])) "Test Dict"))))))

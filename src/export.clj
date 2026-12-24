@@ -214,7 +214,7 @@
 
 (defn export-apple-dict!
   "Export `entries` to an Apple Dictionary source bundle in `out-dir`:
-   Webster1913.xml, Webster1913.css, Webster1913.plist, Makefile."
+   Webster1913.xml, Webster1913.css, Webster1913.plist."
   [entries out-dir]
   (let [dir         (io/file out-dir)
         xml-file    (io/file dir "Webster1913.xml")
@@ -224,7 +224,6 @@
     (.mkdirs dir)
     (spit (io/file dir "Webster1913.css") (slurp-resource "css/apple.css"))
     (spit (io/file dir "Webster1913.plist") (slurp-resource "apple/Info.plist"))
-    (spit (io/file dir "Makefile") (slurp-resource "apple/Makefile"))
     (with-open [w (io/writer xml-file :encoding "UTF-8")]
       (.write w "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
       (.write w "<d:dictionary xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:d=\"http://www.apple.com/DTDs/DictionaryService-1.0.rng\">\n")
