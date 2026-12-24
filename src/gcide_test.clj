@@ -190,12 +190,14 @@
           (is (= "Conquer" w2))
           (is (str/starts-with? h1 "<div class=\"entry\">"))
           (is (not (str/includes? h1 "<h1 class=\"title\">")))
-          (is (str/includes? h1 "Biology"))
-          ;; Conquer merges both homographs with <hr class="homograph-sep"/> and uses no <ol>
+          (is (str/includes? h1 "<h2 class=\"hw-line\">"))
+          (is (str/includes? h1 "<small class=\"fld\"><span class=\"paren\">(</span><i>Biology</i><span class=\"paren\">)</span></small>"))
+          ;; Conquer merges both homographs with <hr class="homograph-sep"/> and uses semantic <ol>/<li>/<blockquote>
           (is (str/includes? h2 "<hr class=\"homograph-sep\"/>"))
-          (is (not (str/includes? h2 "<ol")))
+          (is (str/includes? h2 "<ol class=\"senses-list\"><li class=\"sense numbered\" value=\"1\" data-sn=\"1\">"))
+          (is (str/includes? h2 "<blockquote class=\"quotes\"><p class=\"quote-row\">"))
           (is (not (str/includes? h2 "<h1 class=\"title\">")))
-          (is (str/includes? h2 "<b class=\"sn\">1.</b>"))
+          (is (str/includes? h2 "<b class=\"conjf\">Conquered</b>"))
           (is (str/includes? h2 "—&#160;Shakespeare"))))
       (testing "MDict and Kobo exporters produce valid sources with redirects/variants"
         (let [tmp-mdict (io/file tmp-root "mdict")
@@ -253,15 +255,15 @@
           _        (ex/export-apple-dict! entries (.getAbsolutePath tmp-root))
           xml-str  (slurp (io/file tmp-root "Webster1913.xml"))]
       ;; Attack splits into 6 paragraphs: intro + 4 lead words + closing "Thus, ..."
-      (is (str/includes? xml-str "<p class=\"syn-para\">To <i class=\"syn-lead\">attack</i> is to commence;</p>"))
-      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">assail</i> is to strike suddenly;</p>"))
-      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">assault</i> is to leap upon;</p>"))
-      (is (str/includes? xml-str "<p class=\"syn-para\">to <i class=\"syn-lead\">invade</i> is to enter by force.</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">To <b class=\"syn-lead\"><i>attack</i></b> is to commence;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <b class=\"syn-lead\"><i>assail</i></b> is to strike suddenly;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <b class=\"syn-lead\"><i>assault</i></b> is to leap upon;</p>"))
+      (is (str/includes? xml-str "<p class=\"syn-para\">to <b class=\"syn-lead\"><i>invade</i></b> is to enter by force.</p>"))
       (is (str/includes? xml-str "<p class=\"syn-para\">Thus, men <i class=\"ex\">attack</i> and <i class=\"ex\">assail</i> in different ways.</p>"))
       ;; Courage extracts leading `See Heroism.` and splits heading + paragraphs
       (is (str/includes? xml-str "<p class=\"syn-see\">See <a class=\"er\" href=\"x-dictionary:d:Heroism\">Heroism</a>.</p>"))
-      (is (str/includes? xml-str "<div class=\"syn-group\"><span class=\"syn-self\">Courage</span>, <a class=\"syn-link\" href=\"x-dictionary:d:bravery\">bravery</a></div>"))
+      (is (str/includes? xml-str "<h4 class=\"syn-group\"><span class=\"syn-self\">Courage</span>, <a class=\"syn-link\" href=\"x-dictionary:d:bravery\">bravery</a></h4>"))
       ;; Innuendo splits trailing ` — Innuendo, Insinuation.` into group heading
-      (is (str/includes? xml-str "<div class=\"syn-group\"><span class=\"syn-self\">Innuendo</span>, <a class=\"syn-link\" href=\"x-dictionary:d:insinuation\">insinuation</a></div>"))
+      (is (str/includes? xml-str "<h4 class=\"syn-group\"><span class=\"syn-self\">Innuendo</span>, <a class=\"syn-link\" href=\"x-dictionary:d:insinuation\">insinuation</a></h4>"))
       ;; Addict does NOT split `; dedicated to God.` inside `; as, ...`
-      (is (not (str/includes? xml-str "<i class=\"syn-lead\">dedicated</i>"))))))
+      (is (not (str/includes? xml-str "<b class=\"syn-lead\"><i>dedicated</i></b>"))))))

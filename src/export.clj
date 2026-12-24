@@ -567,29 +567,33 @@
                      (str "<span class=\"pr\">" (inner) "</span>"))
         "hw"       (str "<span class=\"hw\">" (inner) "</span>")
         "mhw"      (str "<span class=\"mhw\">" (inner) "</span>")
-        "pos"      (str "<span class=\"pos\">" (escape-xml (format-pos (g/node->text node))) "</span>")
+        "pos"      (str "<em class=\"pos\">" (escape-xml (format-pos (g/node->text node))) "</em>")
         "plu"      (str "<span class=\"plu\">" (inner) "</span>")
-        "plw"      (str "<span class=\"plw\">" (inner) "</span>")
+        "plw"      (str "<b class=\"plw\">" (inner) "</b>")
         "vmorph"   (let [clean-chs (strip-outer-brackets-nodes chs)
                          rendered  (apply str
                                           (map (fn [c]
                                                  (if (and (vector? c) (= "pos" (first c)))
-                                                   (str "<span class=\"infl-pos\">"
+                                                   (str "<small class=\"infl-pos\">"
                                                         (escape-xml (format-infl-pos (g/node->text c)))
-                                                        "</span>")
+                                                        "</small>")
                                                    (render-node c link-fn)))
                                                clean-chs))
                          rendered  (str/replace rendered #"\.\s*$" "")]
                      (str "<span class=\"vmorph\">" rendered "</span>"))
-        "conjf"    (str "<span class=\"conjf\">" (inner) "</span>")
+        "conjf"    (str "<b class=\"conjf\">" (inner) "</b>")
         "ety"      (str "<span class=\"ety\">" (inner) "</span>")
         "ets"      (str "<i class=\"ets\">" (inner) "</i>")
         "grk"      (str "<span class=\"grk\">" (inner) "</span>")
         "patched"  (str "<span class=\"patched\">" (inner) "</span>")
-        "fld"      (str "<span class=\"fld\">" (escape-xml (format-fld (g/node->text node))) "</span>")
-        "mark"     (str "<span class=\"mark\">" (escape-xml (format-mark (g/node->text node))) "</span>")
-        "sn"       (str "<span class=\"sn\">" (inner) "</span>")
-        "sd"       (str "<span class=\"sd\">" (inner) "</span>")
+        "fld"      (str "<small class=\"fld\"><span class=\"paren\">(</span><i>"
+                        (escape-xml (format-fld (g/node->text node)))
+                        "</i><span class=\"paren\">)</span></small>")
+        "mark"     (str "<small class=\"mark\"><span class=\"paren\">[</span><i>"
+                        (escape-xml (format-mark (g/node->text node)))
+                        "</i><span class=\"paren\">]</span></small>")
+        "sn"       (str "<b class=\"sn\">" (inner) "</b>")
+        "sd"       (str "<b class=\"sd\">" (inner) "</b>")
         "def"      (str "<span class=\"def\">" (inner) "</span>")
         "as"       (str "<span class=\"as\">" (inner) "</span>")
         ("ex" "xex" "uex") (str "<i class=\"ex\">" (inner) "</i>")
@@ -601,10 +605,16 @@
         "syn"      (str "<span class=\"syn\">" (inner) "</span>")
         "note"     (str "<span class=\"note\">" (inner) "</span>")
         "cs"       (str "<span class=\"cs\">" (inner) "</span>")
-        "col"      (str "<span class=\"col\">" (inner) "</span>")
+        "col"      (let [chs' (if (and (= 1 (count chs))
+                                       (vector? (first chs))
+                                       (#{"b" "bold"} (first (first chs))))
+                                (let [c0 (first chs)]
+                                  (if (map? (second c0)) (nnext c0) (rest c0)))
+                                chs)]
+                     (str "<b class=\"col\">" (apply str (map #(render-node % link-fn) chs')) "</b>"))
         "cd"       (str "<span class=\"cd\">" (inner) "</span>")
         "spn"      (str "<i class=\"spn\">" (inner) "</i>")
-        "wf"       (str "<span class=\"wf\">" (inner) "</span>")
+        "wf"       (str "<b class=\"wf\">" (inner) "</b>")
         "er"       (let [txt (g/node->text node)
                          href (when (and link-fn (not (str/blank? txt))) (link-fn txt))]
                      (if href
@@ -713,20 +723,15 @@
       (str/replace #"(?:[,\.\s]|&amp;|&#160;|(?<!&[A-Za-z0-9#]{1,10});)+$" "")
       str/trim))
 
-(defn- plain-html-target?
-  "True for targets (`:stardict`, `:kobo`) that must degrade cleanly with CSS 2.1 or zero CSS."
-  [target]
-  (boolean (#{:stardict :kobo} target)))
-
 (defn- render-vmorph-structured
-  "Render a `<vmorph>` node as structured `<span class=\"infl-item\">` pairs with
-   form FIRST (bold serif) and expanded grammatical label SECOND (muted sans),
-   matching Main.dc.html / Paper.dc.html."
-  [vmorph-node link-fn target]
+  "Render a `<vmorph>` node as semantic `<span class=\"infl-item\">` pairs with
+   bold form FIRST and `<small>` grammatical label SECOND. Readable with zero CSS
+   (`Conquered (past, past participle) · Conquering (present participle, verbal noun)`)
+   and styled cleanly when CSS is loaded."
+  [vmorph-node link-fn]
   (let [chs (strip-outer-brackets-nodes
               (if (map? (second vmorph-node)) (nnext vmorph-node) (rest vmorph-node)))
-        has-conjf? (some #(= "conjf" (node-tag %)) chs)
-        sd? (plain-html-target? target)]
+        has-conjf? (some #(= "conjf" (node-tag %)) chs)]
     (if-not has-conjf?
       ;; Rare fallback if a vmorph has no <conjf>
       (let [s (trim-infl-forms-html (render-node vmorph-node link-fn))]
@@ -790,26 +795,26 @@
                               (str "<span class=\"infl-item\">"
                                    "<span class=\"infl-forms\">" fhtml "</span>"
                                    (when-not (str/blank? label)
-                                     (if sd?
-                                       (str " <span class=\"infl-pos\">(" (escape-xml label) ")</span>")
-                                       (str "<span class=\"infl-pos\">" (escape-xml label) "</span>")))
+                                     (str "&#160;<small class=\"infl-pos\">"
+                                          "<span class=\"paren\">(</span>"
+                                          (escape-xml label)
+                                          "<span class=\"paren\">)</span></small>"))
                                    "</span>"))))
                         groups)
             note-html (when (seq note)
                         (let [s (clean-rendered-html (apply str (map #(render-node % link-fn) note)))]
                           (when-not (str/blank? s)
-                            (str (when sd? "<br/>") "<span class=\"infl-note\">" s "</span>"))))]
-        (str (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") items)
+                            (str "<br class=\"infl-br\"/><span class=\"infl-note\">" s "</span>"))))]
+        (str (str/join "<span class=\"infl-sep\"> · </span>" items)
              (or note-html ""))))))
 
 (defn- render-plu-structured
   "Render a `<plu>` node (with optional preceding language prefix like \"E.\")
-   as structured `<span class=\"infl-item\">` pairs with plural form FIRST and
-   expanded label SECOND (e.g. `Abacuses  English plural   Abaci (-sī)  Latin plural`)."
-  [plu-node prefix link-fn target]
+   as semantic `<span class=\"infl-item\">` pairs with bold plural form FIRST and
+   `<small>` expanded label SECOND."
+  [plu-node prefix link-fn]
   (let [chs (if (map? (second plu-node)) (nnext plu-node) (rest plu-node))
-        has-plw? (some #(= "plw" (node-tag %)) chs)
-        sd? (plain-html-target? target)]
+        has-plw? (some #(= "plw" (node-tag %)) chs)]
     (if-not has-plw?
       (let [s (trim-infl-forms-html
                 (str (when-not (str/blank? prefix) (str (escape-xml prefix) " "))
@@ -869,18 +874,18 @@
                               (str "<span class=\"infl-item\">"
                                    "<span class=\"infl-forms\">" fhtml "</span>"
                                    (when-not (str/blank? label)
-                                     (if sd?
-                                       (str " <span class=\"infl-pos\">(" (escape-xml label) ")</span>")
-                                       (str "<span class=\"infl-pos\">" (escape-xml label) "</span>")))
+                                     (str "&#160;<small class=\"infl-pos\">"
+                                          "<span class=\"paren\">(</span>"
+                                          (escape-xml label)
+                                          "<span class=\"paren\">)</span></small>"))
                                    "</span>"))))
                         groups)]
-        (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") items)))))
+        (str/join "<span class=\"infl-sep\"> · </span>" items)))))
 
 (defn- render-header-block
-  "Render the entry header (headword line, pronunciation + POS meta line, inflections line)."
-  [hdr-nodes inh-pr link-fn target]
-  (let [sd?      (plain-html-target? target)
-        ;; Partition header nodes into headwords, pronunciations, POS, inflections, and extra text
+  "Render the entry header semantically (`<h2>` headword, `<p>` pronunciation + `<em>` POS, `<p>` inflections)."
+  [hdr-nodes inh-pr link-fn]
+  (let [;; Partition header nodes into headwords, pronunciations, POS, inflections, and extra text
         foreign? (some #(and (string? %) (str/includes? % "‖")) hdr-nodes)
         mhw-node (first (filter #(= "mhw" (node-tag %)) hdr-nodes))
         hws      (filter #(= "hw" (node-tag %)) hdr-nodes)
@@ -938,26 +943,26 @@
                    (str "<span class=\"pr inherited\">" (escape-xml inh-pr) "</span>")
                    :else "")
         pos-html (when (seq poss)
-                   (str "<span class=\"pos\">"
+                   (str "<em class=\"pos\">"
                         (str/join " · " (map #(escape-xml (format-pos (g/node->text %))) poss))
-                        "</span>"))
-        meta-sep (when (and sd? (not (str/blank? pr-html)) (not (str/blank? pos-html)))
+                        "</em>"))
+        meta-sep (when (and (not (str/blank? pr-html)) (not (str/blank? pos-html)))
                    "<span class=\"meta-sep\"> · </span>")
         infl-html (when (seq infls)
                     (let [parts (keep (fn [{:keys [kind node prefix]}]
                                         (case kind
-                                          "vmorph" (render-vmorph-structured node link-fn target)
-                                          "plu"    (render-plu-structured node prefix link-fn target)
+                                          "vmorph" (render-vmorph-structured node link-fn)
+                                          "plu"    (render-plu-structured node prefix link-fn)
                                           nil))
                                       infls)
-                          s     (str/join (if sd? "<span class=\"infl-sep\"> · </span>" "") parts)]
+                          s     (str/join "<span class=\"infl-sep\"> · </span>" parts)]
                       (when-not (str/blank? s)
-                        (str "<div class=\"infl-line\">" s "</div>"))))]
+                        (str "<p class=\"infl-line\">" s "</p>"))))]
     (str "<div class=\"entry-head\">"
          (when-not (str/blank? hw-html)
-           (str "<div class=\"hw-line\">" hw-html "</div>"))
+           (str "<h2 class=\"hw-line\">" hw-html "</h2>"))
          (when (or (not (str/blank? pr-html)) (not (str/blank? pos-html)))
-           (str "<div class=\"meta-line\">" pr-html (or meta-sep "") (or pos-html "") "</div>"))
+           (str "<p class=\"meta-line\">" pr-html (or meta-sep "") (or pos-html "") "</p>"))
          (or infl-html "")
          "</div>")))
 
@@ -972,13 +977,13 @@
                       ety-nodes)]
       (when (seq parts)
         (str "<div class=\"sec sec-origin\">"
-             "<div class=\"sec-label\">Origin</div>"
-             "<div class=\"ety-body\">" (str/join " " parts) "</div>"
+             "<h3 class=\"sec-label\">Origin</h3>"
+             "<p class=\"ety-body\">" (str/join " " parts) "</p>"
              "</div>")))))
 
 (defn- render-quote-row
-  "Render a single `quote` paragraph as an indented flowing block with inline `— Author`."
-  [q-body link-fn target]
+  "Render a single `quote` paragraph as a `<p>` inside `<blockquote>` with inline `— Author`."
+  [q-body link-fn]
   (let [rj-nodes (filter #(= "rj" (node-tag %)) q-body)
         q-nodes  (remove #(= "rj" (node-tag %)) q-body)
         q-html   (clean-rendered-html (apply str (map #(render-node % link-fn) q-nodes)))
@@ -989,12 +994,11 @@
                                          (apply str (map #(render-node % link-fn) chs))))
                                      rj-nodes))))]
     (when-not (str/blank? q-html)
-      (str "<div class=\"quote-row\">"
+      (str "<p class=\"quote-row\">"
            "<span class=\"quote-text\">" q-html "</span>"
            (when-not (str/blank? au-html)
-             (str (when (plain-html-target? target) " ")
-                  "<span class=\"quote-au\">" au-html "</span>"))
-           "</div>"))))
+             (str "&#160;<span class=\"quote-au\">" au-html "</span>"))
+           "</p>"))))
 
 (defn- render-sense-nodes
   "Render the body nodes of a sense (putting a clean line break before secondary `<sd>` subsenses like `(b)`)."
@@ -1005,9 +1009,9 @@
                                 (let [t (node-tag n)]
                                   (when (= t "def") (reset! seen-def? true))
                                   (if (and (= t "sd") @seen-def?)
-                                    (str "<br class=\"sd-br\"/><span class=\"sd\">"
+                                    (str "<br class=\"sd-br\"/><b class=\"sd\">"
                                          (escape-xml (g/node->text n))
-                                         "</span>")
+                                         "</b>")
                                     (render-node n link-fn))))
                               nodes))]
     (clean-rendered-html rendered)))
@@ -1023,42 +1027,44 @@
         [sn-txt (rest trimmed)])
       [nil nodes])))
 
-(defn- render-sense-item
-  "Render one sense (`{:sn ... :nodes [...] :quotes [...]}`).
-   Uses `<div>` instead of `<ol><li>` so CSS-less StarDict readers never show double numbering."
-  [{:keys [sn nodes quotes]} link-fn target]
-  (let [sd?       (plain-html-target? target)
-        text-html (render-sense-nodes nodes link-fn)
-        q-htmls   (keep #(render-quote-row % link-fn target) quotes)
+(defn- render-sense-inner
+  "Render the `<p class=\"sense-text\">` and optional `<blockquote class=\"quotes\">` of a sense."
+  [{:keys [nodes quotes]} link-fn]
+  (let [text-html (render-sense-nodes nodes link-fn)
+        q-htmls   (keep #(render-quote-row % link-fn) quotes)
         quotes-el (when (seq q-htmls)
-                    (str "<div class=\"quotes\">" (apply str q-htmls) "</div>"))]
+                    (str "<blockquote class=\"quotes\">" (apply str q-htmls) "</blockquote>"))]
     (when (or (not (str/blank? text-html)) quotes-el)
-      (cond
-        (and sn sd?)
-        (str "<div class=\"sense numbered\">"
-             "<div class=\"sense-text\"><b class=\"sn\">" (escape-xml sn) ".</b> "
-             text-html "</div>"
-             (or quotes-el "")
-             "</div>")
+      (str (when-not (str/blank? text-html)
+             (str "<p class=\"sense-text\">" text-html "</p>"))
+           (or quotes-el "")))))
 
-        sn
-        (str "<div class=\"sense numbered\">"
-             "<span class=\"sn\">" (escape-xml sn) "</span>"
-             "<div class=\"sense-body\">"
-             (when-not (str/blank? text-html)
-               (str "<div class=\"sense-text\">" text-html "</div>"))
-             (or quotes-el "")
-             "</div>"
-             "</div>")
-
-        :else
-        (str "<div class=\"sense single\">"
-             "<div class=\"sense-body\">"
-             (when-not (str/blank? text-html)
-               (str "<div class=\"sense-text\">" text-html "</div>"))
-             (or quotes-el "")
-             "</div>"
-             "</div>")))))
+(defn- render-senses-block
+  "Render all senses semantically: consecutive numbered senses become a native `<ol class=\"senses-list\">`
+   with `<li class=\"sense numbered\" value=\"N\" data-sn=\"N\">`; unnumbered senses become
+   `<div class=\"sense single\">`. Works identically with zero CSS or full CSS."
+  [senses link-fn]
+  (let [groups (partition-by #(boolean (:sn %)) senses)
+        blocks (keep (fn [grp]
+                       (if (:sn (first grp))
+                         (let [lis (keep (fn [{:keys [sn] :as s}]
+                                           (when-let [inner (render-sense-inner s link-fn)]
+                                             (let [esc-sn (escape-xml sn)
+                                                   val-attr (when (re-matches #"\d+" sn)
+                                                              (str " value=\"" esc-sn "\""))]
+                                               (str "<li class=\"sense numbered\"" val-attr " data-sn=\"" esc-sn "\">"
+                                                    inner "</li>"))))
+                                         grp)]
+                           (when (seq lis)
+                             (str "<ol class=\"senses-list\">" (apply str lis) "</ol>")))
+                         (let [divs (keep (fn [s]
+                                            (when-let [inner (render-sense-inner s link-fn)]
+                                              (str "<div class=\"sense single\">" inner "</div>")))
+                                          grp)]
+                           (when (seq divs) (apply str divs)))))
+                     groups)]
+    (when (seq blocks)
+      (str "<div class=\"senses\">" (apply str blocks) "</div>"))))
 
 (defn- lowercase-first-word
   "Lowercase the first character of `s` unless the first word is an acronym/proper abbr (e.g. `U.S.`)."
@@ -1230,10 +1236,10 @@
                          (str "<span class=\"syn-self\">" (escape-xml disp) "</span>"))))
                    parts)]
     {:words words
-     :html  (str "<div class=\"syn-group\">"
+     :html  (str "<h4 class=\"syn-group\">"
                  (when has-to? "To ")
                  (str/join ", " rendered)
-                 "</div>")}))
+                 "</h4>")}))
 
 (defn- match-group-word
   "If `s` (case-insensitive) matches one of `group-words` (including common English
@@ -1514,7 +1520,7 @@
           (let [t (node-tag n)]
             (cond
               (= t "syn-lead")
-              (str "<i class=\"syn-lead\">" (escape-xml (second n)) "</i>")
+              (str "<b class=\"syn-lead\"><i>" (escape-xml (second n)) "</i></b>")
 
               ;; Inside a synonym essay, `<er>` on one of the compared words should be calm italic,
               ;; not loud accent small-caps
@@ -1692,11 +1698,11 @@
                 ;; Fallback for non-standard synonym paragraphs
                 (let [raw (clean-rendered-html (apply str (map #(render-node % link-fn) body)))]
                   (when-not (str/blank? raw)
-                    (str "<div class=\"sec-item p-synonym\">" raw "</div>"))))))
+                    (str "<p class=\"sec-item p-synonym\">" raw "</p>"))))))
           paragraphs)]
     (when (seq blocks)
       (str "<div class=\"sec sec-syn\">"
-           "<div class=\"sec-label\">Synonyms</div>"
+           "<h3 class=\"sec-label\">Synonyms</h3>"
            "<div class=\"sec-body\">" (apply str blocks) "</div>"
            "</div>"))))
 
@@ -1753,17 +1759,18 @@
                                (let [t (node-tag n)]
                                  (when (= t "cd") (reset! seen-cd? true))
                                  (if (and (= t "sd") @seen-cd?)
-                                   (str "<br class=\"sd-br\"/><span class=\"sd\">"
+                                   (str "<br class=\"sd-br\"/><b class=\"sd\">"
                                         (escape-xml (g/node->text n))
-                                        "</span>")
+                                        "</b>")
                                    (render-node n link-fn))))
                              v))]
     (clean-rendered-html rendered)))
 
 (defn- render-collocation-section
-  "Render `collocation` paragraphs with each phrase as its own airy, scannable row."
+  "Render `collocation` paragraphs semantically: intro as `<p class=\"phrase-intro\">`,
+   phrases as `<ul class=\"phrase-list\"><li class=\"phrase-item\">...</li></ul>`."
   [paragraphs link-fn]
-  (let [parts
+  (let [entries
         (mapcat
           (fn [p]
             (let [body (:body p)]
@@ -1777,11 +1784,11 @@
                             intro-el (when (seq intro)
                                        (let [s (clean-rendered-html (apply str (map #(render-node % link-fn) intro)))]
                                          (when-not (str/blank? s)
-                                           (str "<div class=\"phrase-intro\">" s "</div>"))))
+                                           {:kind :intro :html (str "<p class=\"phrase-intro\">" s "</p>")})))
                             item-els (keep (fn [it]
                                              (let [s (render-phrase-nodes it link-fn)]
                                                (when-not (str/blank? s)
-                                                 (str "<div class=\"phrase-item\">" s "</div>"))))
+                                                 {:kind :item :html (str "<li class=\"phrase-item\">" s "</li>")})))
                                            items)]
                         (cond-> (vec item-els)
                           intro-el (as-> v (into [intro-el] v))))
@@ -1790,7 +1797,7 @@
                       (let [s (clean-rendered-html (render-node n link-fn))
                             s (str/replace s #"^<span class=\"note\">☞\s*" "<span class=\"note\">")]
                         (when-not (str/blank? s)
-                          [(str "<div class=\"phrase-intro\">" s "</div>")]))
+                          [{:kind :intro :html (str "<p class=\"phrase-intro\">" s "</p>")}]))
 
                       (and (string? n) (re-matches #"^[\s—–-]+$" n))
                       nil
@@ -1798,21 +1805,26 @@
                       :else
                       (let [s (clean-rendered-html (render-node n link-fn))]
                         (when-not (str/blank? s)
-                          [(str "<div class=\"phrase-item\">" s "</div>")])))))
+                          [{:kind :item :html (str "<li class=\"phrase-item\">" s "</li>")}])))))
                 body)))
-          paragraphs)]
-    (when (seq parts)
+          paragraphs)
+        blocks
+        (map (fn [grp]
+               (if (= :item (:kind (first grp)))
+                 (str "<ul class=\"phrase-list\">" (apply str (map :html grp)) "</ul>")
+                 (apply str (map :html grp))))
+             (partition-by :kind entries))]
+    (when (seq blocks)
       (str "<div class=\"sec sec-collocation\">"
-           "<div class=\"sec-label\">Phrases</div>"
-           "<div class=\"sec-body phrase-list\">" (apply str parts) "</div>"
+           "<h3 class=\"sec-label\">Phrases</h3>"
+           "<div class=\"sec-body\">" (apply str blocks) "</div>"
            "</div>"))))
 
 (defn- render-wordform-section
   "Render `wordform` paragraphs (`Related Forms`), splitting `—`-separated `<wf>` forms
-   into clean flex items (or dot-separated items for StarDict)."
-  [paragraphs link-fn target]
-  (let [sd? (plain-html-target? target)
-        items
+   into dot-separated semantic `<span class=\"wf-item\">` items."
+  [paragraphs link-fn]
+  (let [items
         (mapcat
           (fn [p]
             (let [body (:body p)
@@ -1848,18 +1860,18 @@
           paragraphs)]
     (when (seq items)
       (str "<div class=\"sec sec-wordform\">"
-           "<div class=\"sec-label\">Related Forms</div>"
-           "<div class=\"sec-body wf-list\">"
-           (str/join (if sd? "<span class=\"syn-sep\"> · </span>" "") items)
-           "</div>"
+           "<h3 class=\"sec-label\">Related Forms</h3>"
+           "<p class=\"wf-list\">"
+           (str/join "<span class=\"wf-sep\"> · </span>" items)
+           "</p>"
            "</div>"))))
 
 (defn- render-extra-section
-  [kind paragraphs self-set link-fn target]
+  [kind paragraphs self-set link-fn]
   (case kind
     "synonym"     (render-synonym-section paragraphs self-set link-fn)
     "collocation" (render-collocation-section paragraphs link-fn)
-    "wordform"    (render-wordform-section paragraphs link-fn target)
+    "wordform"    (render-wordform-section paragraphs link-fn)
     (let [label (case kind
                   "note" "Note"
                   nil)
@@ -1869,18 +1881,18 @@
                                     (str/replace raw #"^<span class=\"note\">☞\s*" "<span class=\"note\">")
                                     raw)]
                           (when-not (str/blank? raw)
-                            (str "<div class=\"sec-item p-" (or kind "other") "\">" raw "</div>"))))
+                            (str "<p class=\"sec-item p-" (or kind "other") "\">" raw "</p>"))))
                       paragraphs)]
       (when (seq items)
         (str "<div class=\"sec sec-" (or kind "other") "\">"
-             (when label (str "<div class=\"sec-label\">" label "</div>"))
+             (when label (str "<h3 class=\"sec-label\">" label "</h3>"))
              "<div class=\"sec-body\">" (apply str items) "</div>"
              "</div>")))))
 
 (defn render-entry-html
-  "Render a full dictionary entry to clean, editorial semantic XHTML.
-   `target` is `:apple` (default, CSS grid/flex + hidden `<h1 class=\"title\">`)
-   or `:stardict` (CSS 2.1 / zero-CSS safe separators, no duplicate title)."
+  "Render a full dictionary entry to clean, semantic XHTML that reads naturally even with
+   zero CSS (`<h2>`, `<h3>`, `<h4>`, `<p>`, `<ol><li>`, `<ul><li>`, `<blockquote>`, `<b>`, `<i>`,
+   `<small>`, `<cite>`), and layers cleanly with Apple/MDict/StarDict stylesheets."
   ([entry link-fn]
    (render-entry-html entry link-fn {:target :apple}))
   ([entry link-fn {:keys [target] :or {target :apple}}]
@@ -1893,7 +1905,7 @@
                     (str "<h1 class=\"title\">" (escape-xml (or title "")) "</h1>"))]
      (if (= "head" (:kind p0))
        (let [{:keys [header ety sense]} (split-head-body (:body p0))
-             header-html (render-header-block header inh-pr link-fn target)
+             header-html (render-header-block header inh-pr link-fn)
              origin-html (render-origin-block ety link-fn)
              ;; Build senses list (attaching each `quote` paragraph to the immediately preceding sense)
              ;; and collect trailing extra sections (synonyms, collocations, notes, wordforms)
@@ -1923,13 +1935,11 @@
                {:senses init-senses :extras []}
                rest-ps)
              senses-html (when (seq senses)
-                           (let [items (keep #(render-sense-item % link-fn target) senses)]
-                             (when (seq items)
-                               (str "<div class=\"senses\">" (apply str items) "</div>"))))
+                           (render-senses-block senses link-fn))
              ;; Group consecutive extra paragraphs of the same kind under one section header
              self-set     (set (map #(str/lower-case (str/trim %)) (:entries entry)))
              extra-groups (partition-by :kind extras)
-             extras-html  (apply str (keep #(render-extra-section (:kind (first %)) % self-set link-fn target) extra-groups))]
+             extras-html  (apply str (keep #(render-extra-section (:kind (first %)) % self-set link-fn) extra-groups))]
          (str "<div class=\"entry\">"
               (or title-el "")
               header-html
@@ -1941,7 +1951,7 @@
        (let [p-htmls (keep (fn [p]
                              (let [clean (clean-rendered-html (apply str (map #(render-node % link-fn) (:body p))))]
                                (when-not (str/blank? clean)
-                                 (str "<div class=\"p p-" (or (:kind p) "other") "\">" clean "</div>"))))
+                                 (str "<p class=\"p p-" (or (:kind p) "other") "\">" clean "</p>"))))
                            ps)]
          (str "<div class=\"entry\">"
               (or title-el "")
@@ -2051,7 +2061,9 @@
      "  margin-bottom: 4px;"
      "}"
      ""
-     ".hw-line {"
+     "h2.hw-line {"
+     "  margin: 0;"
+     "  font-weight: 400;"
      "  display: flex;"
      "  flex-wrap: wrap;"
      "  align-items: baseline;"
@@ -2079,12 +2091,14 @@
      ".hw-sep { color: var(--fg-muted); font-size: 22px; }"
      ".mhw-pr { font-size: 16px; color: var(--fg-secondary); margin-left: 6px; font-weight: 400; }"
      ""
-     ".meta-line {"
+     ".meta-sep, .infl-sep, .wf-sep, .infl-br, .paren { display: none; }"
+     ""
+     "p.meta-line {"
      "  display: flex;"
      "  flex-wrap: wrap;"
      "  align-items: baseline;"
      "  gap: 6px 14px;"
-     "  margin-top: 8px;"
+     "  margin: 8px 0 0;"
      "}"
      ""
      ".pr {"
@@ -2095,8 +2109,9 @@
      ""
      ".pr.inherited { opacity: 0.82; }"
      ""
-     ".pos {"
+     "em.pos {"
      "  font-family: var(--sans);"
+     "  font-style: normal;"
      "  font-size: 11.5px;"
      "  font-weight: 600;"
      "  letter-spacing: 0.1em;"
@@ -2104,21 +2119,19 @@
      "  color: var(--fg-pos);"
      "}"
      ""
-     ".infl-line {"
+     "p.infl-line {"
      "  display: flex;"
      "  flex-wrap: wrap;"
      "  column-gap: 24px;"
      "  row-gap: 6px;"
      "  align-items: baseline;"
-     "  margin-top: 9px;"
+     "  margin: 9px 0 0;"
      "  line-height: 1.45;"
      "  color: var(--fg-secondary);"
      "}"
      ""
      ".infl-item {"
-     "  display: inline-flex;"
-     "  align-items: baseline;"
-     "  gap: 8px;"
+     "  display: inline;"
      "}"
      ""
      ".infl-forms {"
@@ -2126,10 +2139,11 @@
      "  color: var(--fg-secondary);"
      "}"
      ""
-     ".infl-pos {"
+     "small.infl-pos {"
      "  font-family: var(--sans);"
      "  font-size: 12.5px;"
      "  color: var(--fg-muted);"
+     "  margin-left: 4px;"
      "}"
      ""
      ".infl-note {"
@@ -2138,12 +2152,12 @@
      "  color: var(--fg-muted);"
      "}"
      ""
-     ".conjf, .plw {"
+     "b.conjf, b.plw {"
      "  font-weight: 600;"
      "  color: var(--fg-strong);"
      "}"
      ""
-     ".infl-line .pr { font-size: 13.5px; color: var(--fg-muted); }"
+     "p.infl-line .pr { font-size: 13.5px; color: var(--fg-muted); }"
      ".plu i { font-family: var(--sans); font-style: normal; font-size: 12.5px; color: var(--fg-muted); }"
      ""
      "/* === Sections (Origin, Synonyms, Phrases, Note) === */"
@@ -2158,17 +2172,18 @@
      "  padding-top: 12px;"
      "}"
      ""
-     ".sec-label {"
+     "h3.sec-label {"
+     "  margin: 0 0 6px;"
      "  font-family: var(--sans);"
      "  font-size: 10.5px;"
      "  font-weight: 600;"
      "  letter-spacing: 0.14em;"
      "  text-transform: uppercase;"
      "  color: var(--fg-muted);"
-     "  margin-bottom: 6px;"
      "}"
      ""
-     ".ety-body {"
+     "p.ety-body {"
+     "  margin: 0;"
      "  font-size: 14px;"
      "  line-height: 1.62;"
      "  color: var(--fg-secondary);"
@@ -2182,36 +2197,52 @@
      "  margin: 18px 0 0;"
      "  padding: 14px 0 0;"
      "  border-top: 1px solid var(--border);"
-     "  display: flex;"
-     "  flex-direction: column;"
-     "  gap: 20px;"
      "}"
      ""
-     ".sense.numbered {"
-     "  display: grid;"
-     "  grid-template-columns: 28px 1fr;"
-     "  column-gap: 4px;"
+     "ol.senses-list {"
+     "  list-style: none;"
+     "  margin: 0;"
+     "  padding: 0;"
      "}"
      ""
-     ".sense.single {"
-     "  display: block;"
+     "ol.senses-list > li.sense.numbered {"
+     "  position: relative;"
+     "  padding-left: 32px;"
+     "  margin: 0 0 20px 0;"
      "}"
      ""
-     ".sn {"
+     "ol.senses-list > li.sense.numbered:last-child {"
+     "  margin-bottom: 0;"
+     "}"
+     ""
+     "ol.senses-list > li.sense.numbered::before {"
+     "  content: attr(data-sn);"
+     "  position: absolute;"
+     "  left: 0;"
+     "  top: 2px;"
+     "  width: 28px;"
      "  font-family: var(--sans);"
      "  font-size: 14px;"
      "  font-weight: 700;"
      "  color: var(--accent);"
-     "  padding-top: 3px;"
      "}"
      ""
-     ".sense-text {"
+     ".sense.single {"
+     "  margin: 0 0 20px 0;"
+     "}"
+     ""
+     ".sense.single:last-child {"
+     "  margin-bottom: 0;"
+     "}"
+     ""
+     "p.sense-text {"
+     "  margin: 0;"
      "  font-size: 16.5px;"
      "  line-height: 1.58;"
      "  color: var(--fg);"
      "}"
      ""
-     "html.apple_client-panel .sense-text {"
+     "html.apple_client-panel p.sense-text {"
      "  font-size: 14.5px;"
      "  line-height: 1.52;"
      "}"
@@ -2221,7 +2252,7 @@
      ".as { color: var(--fg-secondary); }"
      ".as .ex { color: var(--fg-strong); }"
      ""
-     ".fld {"
+     "small.fld {"
      "  font-family: var(--sans);"
      "  font-size: 10.5px;"
      "  font-weight: 600;"
@@ -2231,7 +2262,7 @@
      "  margin-right: 4px;"
      "}"
      ""
-     ".mark {"
+     "small.mark {"
      "  font-family: var(--sans);"
      "  font-size: 10.5px;"
      "  font-weight: 600;"
@@ -2241,7 +2272,9 @@
      "  margin-left: 4px;"
      "}"
      ""
-     ".sd {"
+     "small.fld i, small.mark i { font-style: normal; }"
+     ""
+     "b.sd {"
      "  font-family: var(--sans);"
      "  font-size: 12.5px;"
      "  font-weight: 700;"
@@ -2249,18 +2282,21 @@
      "}"
      ""
      "/* === Quotes === */"
-     ".quotes {"
-     "  display: flex;"
-     "  flex-direction: column;"
-     "  gap: 6px;"
-     "  margin-top: 12px;"
-     "  padding-left: 20px;"
+     "blockquote.quotes {"
+     "  margin: 12px 0 0;"
+     "  padding: 0 0 0 20px;"
+     "  border: 0;"
      "}"
      ""
-     ".quote-row {"
+     "p.quote-row {"
+     "  margin: 0 0 6px 0;"
      "  font-size: 14.5px;"
      "  line-height: 1.55;"
      "  color: var(--fg-quote);"
+     "}"
+     ""
+     "p.quote-row:last-child {"
+     "  margin-bottom: 0;"
      "}"
      ""
      ".quote-text {"
@@ -2270,10 +2306,10 @@
      ".qex { font-style: italic; color: var(--fg-strong); }"
      ""
      ".quote-au {"
-     "  margin-left: 0.35em;"
+     "  margin-left: 0.15em;"
      "}"
      ""
-     ".au {"
+     "cite.au {"
      "  font-family: var(--serif);"
      "  font-style: normal;"
      "  font-weight: 400;"
@@ -2281,33 +2317,32 @@
      "  white-space: nowrap;"
      "}"
      ""
-     ".sense-text .rj {"
+     "p.sense-text .rj {"
      "  margin-left: 0.3em;"
      "}"
      ""
      "/* === Extra sections === */"
      ".sec-body {"
-     "  display: flex;"
-     "  flex-direction: column;"
-     "  gap: 8px;"
      "  font-size: 14.5px;"
      "  line-height: 1.58;"
      "  color: var(--fg-secondary);"
      "}"
      ""
+     "p.sec-item { margin: 0 0 8px 0; }"
+     "p.sec-item:last-child { margin-bottom: 0; }"
+     ""
      ".sec-syn .sec-body {"
-     "  gap: 0;"
      "  color: var(--fg-syn);"
      "}"
      ""
-     ".syn-list {"
+     "p.syn-list {"
      "  margin: 0;"
      "  font-size: 15.5px;"
      "  line-height: 1.75;"
      "  color: var(--fg-syn);"
      "}"
      ""
-     ".syn-see {"
+     "p.syn-see {"
      "  margin: 6px 0 0;"
      "  font-size: 14px;"
      "  color: var(--fg-muted);"
@@ -2330,7 +2365,7 @@
      "  text-decoration-color: var(--accent);"
      "}"
      ""
-     ".syn-group {"
+     "h4.syn-group {"
      "  margin: 22px 0 0;"
      "  font-size: 17.5px;"
      "  font-weight: 600;"
@@ -2338,7 +2373,7 @@
      "  color: var(--fg-strong);"
      "}"
      ""
-     ".syn-group a.syn-link {"
+     "h4.syn-group a.syn-link {"
      "  color: var(--fg-strong);"
      "}"
      ""
@@ -2347,36 +2382,41 @@
      "}"
      ""
      ".syn-essay {"
-     "  display: flex;"
-     "  flex-direction: column;"
-     "  gap: 12px;"
      "  margin-top: 14px;"
      "  font-size: 15.5px;"
      "  line-height: 1.65;"
      "  color: var(--fg-syn);"
      "}"
      ""
-     ".syn-para {"
-     "  margin: 0;"
+     "p.syn-para {"
+     "  margin: 0 0 12px 0;"
      "}"
      ""
-     "i.syn-lead {"
+     "p.syn-para:last-child {"
+     "  margin-bottom: 0;"
+     "}"
+     ""
+     "b.syn-lead, b.syn-lead i {"
      "  font-style: italic;"
      "  font-weight: 600;"
      "  color: var(--fg-strong);"
      "}"
-     ".phrase-list {"
-     "  gap: 0;"
-     "}"
      ""
-     ".phrase-intro {"
+     "p.phrase-intro {"
+     "  margin: 0 0 10px 0;"
      "  font-size: 14.5px;"
      "  line-height: 1.58;"
      "  color: var(--fg-secondary);"
-     "  margin-bottom: 10px;"
      "}"
      ""
-     ".phrase-item {"
+     "ul.phrase-list {"
+     "  list-style: none;"
+     "  margin: 0;"
+     "  padding: 0;"
+     "}"
+     ""
+     "li.phrase-item {"
+     "  margin: 0;"
      "  padding: 9px 0;"
      "  border-bottom: 1px solid var(--border);"
      "  font-size: 15px;"
@@ -2384,15 +2424,19 @@
      "  color: var(--fg);"
      "}"
      ""
-     ".phrase-item:first-child { padding-top: 2px; }"
-     ".phrase-item:last-child { border-bottom: none; padding-bottom: 0; }"
+     "li.phrase-item:first-child { padding-top: 2px; }"
+     "li.phrase-item:last-child { border-bottom: none; padding-bottom: 0; }"
      ""
-     ".wf-list {"
-     "  flex-direction: row;"
+     "p.wf-list {"
+     "  margin: 0;"
+     "  display: flex;"
      "  flex-wrap: wrap;"
      "  column-gap: 24px;"
      "  row-gap: 6px;"
      "  align-items: baseline;"
+     "  font-size: 15px;"
+     "  line-height: 1.58;"
+     "  color: var(--fg-secondary);"
      "}"
      ""
      ".wf-item {"
@@ -2400,7 +2444,7 @@
      "  color: var(--fg-secondary);"
      "}"
      ""
-     ".col, .col b, .wf { font-weight: 600; color: var(--fg-strong); }"
+     "b.col, b.wf { font-weight: 600; color: var(--fg-strong); }"
      ".spn { font-style: italic; }"
      ".sc { font-variant-caps: small-caps; letter-spacing: 0.03em; }"
      ""
@@ -2556,8 +2600,9 @@
 
 (def ^:private stardict-css
   "CSS 2.1 companion stylesheet for StarDict readers that support `<basename>.css`
-   (e.g. KOReader / MuPDF / CREngine, GoldenDict). Intentionally avoids hardcoded
-   light/dark background/foreground colors so e-ink night mode & desktop themes work natively."
+   (e.g. KOReader / MuPDF / CREngine, GoldenDict). Layers cleanly onto the semantic HTML
+   and intentionally avoids hardcoded light/dark background/foreground colors so e-ink
+   night mode & desktop themes work natively."
   (str/join
     "\n"
     ["@charset \"UTF-8\";"
@@ -2566,53 +2611,58 @@
      "hr.homograph-sep { border: 0; border-top: 1px solid #888; margin: 1em 0; opacity: 0.35; }"
      ""
      ".entry-head { margin-bottom: 0.45em; }"
-     ".hw-line { line-height: 1.2; }"
-     ".hw { font-size: 1.35em; font-weight: bold; }"
-     ".foreign { opacity: 0.65; margin-right: 0.2em; }"
-     ".mhw-pr { font-size: 0.92em; font-weight: normal; margin-left: 0.25em; }"
+     "h2.hw-line { margin: 0; font-size: 1.35em; font-weight: bold; line-height: 1.2; }"
+     ".foreign { opacity: 0.65; margin-right: 0.2em; font-weight: normal; }"
+     ".mhw-pr { font-size: 0.72em; font-weight: normal; margin-left: 0.25em; }"
      ""
-     ".meta-line { margin-top: 0.25em; font-size: 0.92em; }"
-     ".meta-sep { opacity: 0.55; }"
+     "p.meta-line { margin: 0.25em 0 0; font-size: 0.92em; }"
+     ".meta-sep, .infl-sep, .wf-sep { opacity: 0.55; }"
      ".pr { font-style: normal; }"
      ".pr.inherited { opacity: 0.8; }"
-     ".pos { font-size: 0.82em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.06em; }"
+     "em.pos { font-style: normal; font-size: 0.84em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.06em; }"
      ""
-     ".infl-line { margin-top: 0.25em; font-size: 0.9em; }"
-     ".infl-sep { opacity: 0.55; }"
-     ".conjf, .plw { font-weight: bold; }"
-     ".infl-pos { font-size: 0.9em; opacity: 0.78; }"
+     "p.infl-line { margin: 0.25em 0 0; font-size: 0.9em; }"
+     "b.conjf, b.plw { font-weight: bold; }"
+     "small.infl-pos { font-size: 0.9em; opacity: 0.78; }"
      ".infl-note { font-size: 0.88em; opacity: 0.8; }"
      ""
      ".sec { margin-top: 0.8em; padding-top: 0.55em; border-top: 1px solid #888; }"
      ".sec-origin { margin-top: 0.65em; padding-top: 0.45em; }"
-     ".sec-label { font-size: 0.75em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.72; margin-bottom: 0.3em; }"
-     ".ety-body { font-size: 0.9em; line-height: 1.5; }"
+     "h3.sec-label { margin: 0 0 0.35em; font-size: 0.75em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.72; }"
+     "p.ety-body { margin: 0; font-size: 0.9em; line-height: 1.5; }"
      ".ets { font-style: italic; }"
      ""
      ".senses { margin-top: 0.7em; padding-top: 0.55em; border-top: 1px solid #888; }"
-     ".sense { margin-bottom: 0.7em; }"
-     ".sense:last-child { margin-bottom: 0; }"
-     ".sn { font-weight: bold; }"
-     ".fld { font-size: 0.78em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.75; }"
-     ".mark { font-size: 0.78em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }"
-     ".sd { font-weight: bold; }"
+     "ol.senses-list { margin: 0; padding-left: 1.5em; }"
+     "ol.senses-list > li.sense, .sense.single { margin: 0 0 0.65em 0; }"
+     "ol.senses-list > li.sense:last-child, .sense.single:last-child { margin-bottom: 0; }"
+     "p.sense-text { margin: 0; }"
+     "small.fld, small.mark { font-size: 0.8em; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.78; }"
+     "small.fld i, small.mark i { font-style: normal; }"
+     "small.fld .paren, small.mark .paren { display: none; }"
+     "b.sd { font-weight: bold; }"
      ".ex, .qex, .spn { font-style: italic; }"
      ""
-     ".quotes { margin-top: 0.4em; padding-left: 1.1em; }"
-     ".quote-row { margin-bottom: 0.3em; font-size: 0.92em; line-height: 1.45; }"
-     ".au { font-style: normal; opacity: 0.78; }"
+     "blockquote.quotes { margin: 0.4em 0 0 0; padding: 0 0 0 1.1em; border: 0; }"
+     "p.quote-row { margin: 0 0 0.3em 0; font-size: 0.92em; line-height: 1.45; }"
+     "p.quote-row:last-child { margin-bottom: 0; }"
+     "cite.au { font-style: normal; opacity: 0.78; }"
      ""
-     ".syn-list { margin: 0; line-height: 1.6; }"
-     ".syn-see { margin: 0.3em 0 0 0; font-size: 0.9em; }"
+     "p.syn-list { margin: 0; line-height: 1.6; }"
+     "p.syn-see { margin: 0.3em 0 0 0; font-size: 0.9em; }"
      ".syn-sep { opacity: 0.55; }"
-     ".syn-group { margin: 0.85em 0 0.35em 0; font-size: 1.05em; font-weight: bold; }"
-     ".syn-para { margin: 0 0 0.55em 0; }"
-     "i.syn-lead { font-style: italic; font-weight: bold; }"
+     "h4.syn-group { margin: 0.85em 0 0.35em 0; font-size: 1.05em; font-weight: bold; }"
+     "p.syn-para { margin: 0 0 0.55em 0; }"
+     "p.syn-para:last-child { margin-bottom: 0; }"
+     "b.syn-lead, b.syn-lead i { font-style: italic; font-weight: bold; }"
      ""
-     ".phrase-intro { font-size: 0.92em; margin-bottom: 0.4em; }"
-     ".phrase-item { margin-bottom: 0.55em; padding-bottom: 0.45em; border-bottom: 1px solid #999; }"
-     ".phrase-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }"
-     ".col, .col b, .wf { font-weight: bold; }"
+     "p.phrase-intro { margin: 0 0 0.4em 0; font-size: 0.92em; }"
+     "ul.phrase-list { list-style: none; margin: 0; padding: 0; }"
+     "li.phrase-item { margin: 0 0 0.55em 0; padding: 0 0 0.45em 0; border-bottom: 1px solid #999; }"
+     "li.phrase-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }"
+     "p.wf-list { margin: 0; }"
+     "p.sec-item { margin: 0 0 0.45em 0; }"
+     "b.col, b.wf { font-weight: bold; }"
      ".sc { font-variant: small-caps; }"
      "a.er { text-decoration: none; font-variant: small-caps; }"
      "a.syn-link { text-decoration: underline; }"]))
@@ -2752,8 +2802,10 @@
 ;;; ============================================================================
 
 (def ^:private mdict-css
-  "Full modern light + dark editorial stylesheet for MDict readers (GoldenDict-ng,
-   DictTango, Eudic, MDict), scoped under `.w1913` so it never clashes with app chrome."
+  "Progressive light + dark editorial stylesheet for MDict readers (GoldenDict-ng,
+   DictTango, Eudic, MDict, classic GoldenDict/QtWebKit), scoped under `.w1913`.
+   Includes explicit hex fallbacks before every `var(--...)` and uses margin-based
+   vertical spacing + CSS 2.1 `::before` numbering so older WebViews render cleanly too."
   (str/join
     "\n"
     ["@charset \"UTF-8\";"
@@ -2777,8 +2829,11 @@
      "  --border: #E2DBCC;"
      "  --serif: 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, serif;"
      "  --sans: 'Source Sans 3', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;"
+     "  background-color: #F6F2E9;"
      "  background-color: var(--bg);"
+     "  color: #201D18;"
      "  color: var(--fg);"
+     "  font-family: 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, serif;"
      "  font-family: var(--serif);"
      "  font-size: 16px;"
      "  line-height: 1.6;"
@@ -2828,75 +2883,84 @@
      ""
      ".w1913 .entry { max-width: 720px; margin-bottom: 18px; }"
      ".w1913 .entry:last-child { margin-bottom: 0; }"
-     ".w1913 hr.homograph-sep { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }"
+     ".w1913 hr.homograph-sep { border: 0; border-top: 1px solid #E2DBCC; border-top-color: var(--border); margin: 22px 0; }"
      ".w1913 .entry-head { margin-bottom: 4px; }"
-     ".w1913 .hw-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; line-height: 1.12; }"
-     ".w1913 .hw { font-size: 30px; font-weight: 600; letter-spacing: -0.015em; color: var(--fg-head); }"
-     ".w1913 .foreign { color: var(--fg-muted); font-size: 20px; margin-right: 4px; }"
-     ".w1913 .hw-sep { color: var(--fg-muted); font-size: 22px; }"
-     ".w1913 .mhw-pr { font-size: 16px; color: var(--fg-secondary); margin-left: 6px; font-weight: 400; }"
-     ".w1913 .meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-top: 8px; }"
-     ".w1913 .pr { font-size: 16px; color: var(--fg-secondary); letter-spacing: 0.01em; }"
+     ".w1913 h2.hw-line { margin: 0; font-weight: 400; line-height: 1.15; }"
+     ".w1913 .hw { font-size: 30px; font-weight: 600; letter-spacing: -0.015em; color: #181510; color: var(--fg-head); }"
+     ".w1913 .foreign { color: #6F685C; color: var(--fg-muted); font-size: 20px; margin-right: 4px; }"
+     ".w1913 .hw-sep { color: #6F685C; color: var(--fg-muted); font-size: 22px; }"
+     ".w1913 .mhw-pr { font-size: 16px; color: #4A453C; color: var(--fg-secondary); margin-left: 6px; font-weight: 400; }"
+     ".w1913 .meta-sep, .w1913 .infl-sep, .w1913 .wf-sep, .w1913 .infl-br, .w1913 .paren { display: none; }"
+     ".w1913 p.meta-line { margin: 8px 0 0; line-height: 1.4; }"
+     ".w1913 .pr { font-size: 16px; color: #4A453C; color: var(--fg-secondary); letter-spacing: 0.01em; margin-right: 14px; }"
      ".w1913 .pr.inherited { opacity: 0.82; }"
-     ".w1913 .pos { font-family: var(--sans); font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-pos); }"
-     ".w1913 .infl-line { display: flex; flex-wrap: wrap; column-gap: 24px; row-gap: 6px; align-items: baseline; margin-top: 9px; line-height: 1.45; color: var(--fg-secondary); }"
-     ".w1913 .infl-item { display: inline-flex; align-items: baseline; gap: 8px; }"
-     ".w1913 .infl-forms { font-size: 15.5px; color: var(--fg-secondary); }"
-     ".w1913 .infl-pos { font-family: var(--sans); font-size: 12.5px; color: var(--fg-muted); }"
-     ".w1913 .infl-note { flex-basis: 100%; font-size: 13.5px; color: var(--fg-muted); }"
-     ".w1913 .conjf, .w1913 .plw { font-weight: 600; color: var(--fg-strong); }"
-     ".w1913 .infl-line .pr { font-size: 13.5px; color: var(--fg-muted); }"
-     ".w1913 .sec { margin-top: 20px; padding-top: 13px; border-top: 1px solid var(--border); }"
+     ".w1913 em.pos { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-style: normal; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #5E584D; color: var(--fg-pos); }"
+     ".w1913 p.infl-line { margin: 9px 0 0; line-height: 1.45; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 .infl-item { display: inline-block; margin-right: 22px; margin-bottom: 2px; }"
+     ".w1913 .infl-forms { font-size: 15.5px; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 small.infl-pos { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 12.5px; color: #6F685C; color: var(--fg-muted); margin-left: 4px; }"
+     ".w1913 .infl-note { display: block; margin-top: 4px; font-size: 13.5px; color: #6F685C; color: var(--fg-muted); }"
+     ".w1913 b.conjf, .w1913 b.plw { font-weight: 600; color: #201D18; color: var(--fg-strong); }"
+     ".w1913 p.infl-line .pr { font-size: 13.5px; color: #6F685C; color: var(--fg-muted); margin-right: 0; }"
+     ".w1913 .sec { margin-top: 20px; padding-top: 13px; border-top: 1px solid #E2DBCC; border-top-color: var(--border); }"
      ".w1913 .sec-origin { margin-top: 16px; padding-top: 12px; }"
-     ".w1913 .sec-label { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg-muted); margin-bottom: 6px; }"
-     ".w1913 .ety-body { font-size: 14px; line-height: 1.62; color: var(--fg-secondary); }"
+     ".w1913 h3.sec-label { margin: 0 0 6px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: #6F685C; color: var(--fg-muted); }"
+     ".w1913 p.ety-body { margin: 0; font-size: 14px; line-height: 1.62; color: #4A453C; color: var(--fg-secondary); }"
      ".w1913 .ets { font-style: italic; }"
-     ".w1913 .grk { font-family: 'New Athena Unicode', 'Gentium Plus', var(--serif); }"
-     ".w1913 .senses { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 20px; }"
-     ".w1913 .sense.numbered { display: grid; grid-template-columns: 28px 1fr; column-gap: 4px; }"
-     ".w1913 .sense.single { display: block; }"
-     ".w1913 .sn { font-family: var(--sans); font-size: 14px; font-weight: 700; color: var(--accent); padding-top: 3px; }"
-     ".w1913 .sense-text { font-size: 16.5px; line-height: 1.58; color: var(--fg); }"
-     ".w1913 .def { color: var(--fg); }"
-     ".w1913 .ex { font-style: italic; color: var(--fg-strong); }"
-     ".w1913 .as { color: var(--fg-secondary); }"
-     ".w1913 .as .ex { color: var(--fg-strong); }"
-     ".w1913 .fld { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--fg-muted); margin-right: 4px; }"
-     ".w1913 .mark { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--mark); margin-left: 4px; }"
-     ".w1913 .sd { font-family: var(--sans); font-size: 12.5px; font-weight: 700; color: var(--accent); }"
-     ".w1913 .quotes { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-left: 20px; }"
-     ".w1913 .quote-row { font-size: 14.5px; line-height: 1.55; color: var(--fg-quote); }"
-     ".w1913 .quote-text { color: var(--fg-quote); }"
-     ".w1913 .qex { font-style: italic; color: var(--fg-strong); }"
-     ".w1913 .quote-au { margin-left: 0.35em; }"
-     ".w1913 .au { font-family: var(--serif); font-style: normal; font-weight: 400; color: var(--fg-author); white-space: nowrap; }"
-     ".w1913 .sense-text .rj { margin-left: 0.3em; }"
-     ".w1913 .sec-body { display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); }"
-     ".w1913 .sec-syn .sec-body { gap: 0; color: var(--fg-syn); }"
-     ".w1913 .syn-list { margin: 0; font-size: 15.5px; line-height: 1.75; color: var(--fg-syn); }"
-     ".w1913 .syn-see { margin: 6px 0 0; font-size: 14px; color: var(--fg-muted); }"
-     ".w1913 .syn-sep { color: var(--syn-sep); user-select: none; }"
-     ".w1913 .sec-syn a.syn-link { color: var(--fg-syn); text-decoration: underline; text-decoration-color: var(--syn-underline); text-underline-offset: 4px; }"
-     ".w1913 .sec-syn a.syn-link:hover { color: var(--accent); text-decoration-color: var(--accent); }"
-     ".w1913 .syn-group { margin: 22px 0 0; font-size: 17.5px; font-weight: 600; line-height: 1.35; color: var(--fg-strong); }"
-     ".w1913 .syn-group a.syn-link { color: var(--fg-strong); }"
-     ".w1913 .syn-self { color: var(--fg-strong); }"
-     ".w1913 .syn-essay { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; font-size: 15.5px; line-height: 1.65; color: var(--fg-syn); }"
-     ".w1913 .syn-para { margin: 0; }"
-     ".w1913 i.syn-lead { font-style: italic; font-weight: 600; color: var(--fg-strong); }"
-     ".w1913 .phrase-list { gap: 0; }"
-     ".w1913 .phrase-intro { font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); margin-bottom: 10px; }"
-     ".w1913 .phrase-item { padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 15px; line-height: 1.58; color: var(--fg); }"
-     ".w1913 .phrase-item:first-child { padding-top: 2px; }"
-     ".w1913 .phrase-item:last-child { border-bottom: none; padding-bottom: 0; }"
-     ".w1913 .wf-list { flex-direction: row; flex-wrap: wrap; column-gap: 24px; row-gap: 6px; align-items: baseline; }"
-     ".w1913 .wf-item { font-size: 15px; color: var(--fg-secondary); }"
-     ".w1913 .col, .w1913 .col b, .w1913 .wf { font-weight: 600; color: var(--fg-strong); }"
+     ".w1913 .grk { font-family: 'New Athena Unicode', 'Gentium Plus', Georgia, serif; font-family: 'New Athena Unicode', 'Gentium Plus', var(--serif); }"
+     ".w1913 .senses { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid #E2DBCC; border-top-color: var(--border); }"
+     ".w1913 ol.senses-list { list-style: none; margin: 0; padding: 0; }"
+     ".w1913 ol.senses-list > li.sense.numbered { position: relative; padding-left: 32px; margin: 0 0 20px 0; }"
+     ".w1913 ol.senses-list > li.sense.numbered:last-child { margin-bottom: 0; }"
+     ".w1913 ol.senses-list > li.sense.numbered::before { content: attr(data-sn); position: absolute; left: 0; top: 2px; width: 28px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 14px; font-weight: 700; color: #8E3A1E; color: var(--accent); }"
+     ".w1913 .sense.single { margin: 0 0 20px 0; }"
+     ".w1913 .sense.single:last-child { margin-bottom: 0; }"
+     ".w1913 p.sense-text { margin: 0; font-size: 16.5px; line-height: 1.58; color: #201D18; color: var(--fg); }"
+     ".w1913 .def { color: #201D18; color: var(--fg); }"
+     ".w1913 .ex { font-style: italic; color: #201D18; color: var(--fg-strong); }"
+     ".w1913 .as { color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 .as .ex { color: #201D18; color: var(--fg-strong); }"
+     ".w1913 small.fld { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: #6F685C; color: var(--fg-muted); margin-right: 4px; }"
+     ".w1913 small.mark { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: #8E3A1E; color: var(--mark); margin-left: 4px; }"
+     ".w1913 small.fld i, .w1913 small.mark i { font-style: normal; }"
+     ".w1913 b.sd { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-family: var(--sans); font-size: 12.5px; font-weight: 700; color: #8E3A1E; color: var(--accent); }"
+     ".w1913 blockquote.quotes { margin: 12px 0 0; padding: 0 0 0 20px; border: 0; }"
+     ".w1913 p.quote-row { margin: 0 0 6px 0; font-size: 14.5px; line-height: 1.55; color: #3A362F; color: var(--fg-quote); }"
+     ".w1913 p.quote-row:last-child { margin-bottom: 0; }"
+     ".w1913 .quote-text { color: #3A362F; color: var(--fg-quote); }"
+     ".w1913 .qex { font-style: italic; color: #201D18; color: var(--fg-strong); }"
+     ".w1913 .quote-au { margin-left: 0.15em; }"
+     ".w1913 cite.au { font-family: Georgia, serif; font-family: var(--serif); font-style: normal; font-weight: 400; color: #6F685C; color: var(--fg-author); white-space: nowrap; }"
+     ".w1913 p.sense-text .rj { margin-left: 0.3em; }"
+     ".w1913 .sec-body { font-size: 14.5px; line-height: 1.58; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 p.sec-item { margin: 0 0 8px 0; }"
+     ".w1913 p.sec-item:last-child { margin-bottom: 0; }"
+     ".w1913 .sec-syn .sec-body { color: #2F2B24; color: var(--fg-syn); }"
+     ".w1913 p.syn-list { margin: 0; font-size: 15.5px; line-height: 1.75; color: #2F2B24; color: var(--fg-syn); }"
+     ".w1913 p.syn-see { margin: 6px 0 0; font-size: 14px; color: #6F685C; color: var(--fg-muted); }"
+     ".w1913 .syn-sep { color: #A29A8B; color: var(--syn-sep); user-select: none; }"
+     ".w1913 .sec-syn a.syn-link { color: #2F2B24; color: var(--fg-syn); text-decoration: underline; text-decoration-color: #CFC6B5; text-decoration-color: var(--syn-underline); text-underline-offset: 4px; }"
+     ".w1913 .sec-syn a.syn-link:hover { color: #8E3A1E; color: var(--accent); text-decoration-color: #8E3A1E; text-decoration-color: var(--accent); }"
+     ".w1913 h4.syn-group { margin: 22px 0 0; font-size: 17.5px; font-weight: 600; line-height: 1.35; color: #201D18; color: var(--fg-strong); }"
+     ".w1913 h4.syn-group a.syn-link { color: #201D18; color: var(--fg-strong); }"
+     ".w1913 .syn-self { color: #201D18; color: var(--fg-strong); }"
+     ".w1913 .syn-essay { margin-top: 14px; font-size: 15.5px; line-height: 1.65; color: #2F2B24; color: var(--fg-syn); }"
+     ".w1913 p.syn-para { margin: 0 0 12px 0; }"
+     ".w1913 p.syn-para:last-child { margin-bottom: 0; }"
+     ".w1913 b.syn-lead, .w1913 b.syn-lead i { font-style: italic; font-weight: 600; color: #201D18; color: var(--fg-strong); }"
+     ".w1913 p.phrase-intro { margin: 0 0 10px 0; font-size: 14.5px; line-height: 1.58; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 ul.phrase-list { list-style: none; margin: 0; padding: 0; }"
+     ".w1913 li.phrase-item { margin: 0; padding: 9px 0; border-bottom: 1px solid #E2DBCC; border-bottom-color: var(--border); font-size: 15px; line-height: 1.58; color: #201D18; color: var(--fg); }"
+     ".w1913 li.phrase-item:first-child { padding-top: 2px; }"
+     ".w1913 li.phrase-item:last-child { border-bottom: none; padding-bottom: 0; }"
+     ".w1913 p.wf-list { margin: 0; font-size: 15px; line-height: 1.58; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 .wf-item { display: inline-block; margin-right: 22px; margin-bottom: 2px; font-size: 15px; color: #4A453C; color: var(--fg-secondary); }"
+     ".w1913 b.col, .w1913 b.wf { font-weight: 600; color: #201D18; color: var(--fg-strong); }"
      ".w1913 .spn { font-style: italic; }"
      ".w1913 .sc { font-variant-caps: small-caps; letter-spacing: 0.03em; }"
-     ".w1913 a.er { color: var(--accent); text-decoration: none; font-variant-caps: small-caps; letter-spacing: 0.04em; }"
-     ".w1913 a.er:hover { color: var(--accent-hover); text-decoration: underline; }"
-     ".w1913 .unk { color: var(--fg-muted); }"
+     ".w1913 a.er { color: #8E3A1E; color: var(--accent); text-decoration: none; font-variant-caps: small-caps; letter-spacing: 0.04em; }"
+     ".w1913 a.er:hover { color: #6E2A12; color: var(--accent-hover); text-decoration: underline; }"
+     ".w1913 .unk { color: #6F685C; color: var(--fg-muted); }"
      ".w1913 .p { margin: 0 0 8px 0; }"]))
 
 (defn export-mdict!
@@ -2981,15 +3045,7 @@
         (let [hw   (sanitize-df-line primary)
               body (str/join "<hr/>"
                              (map #(render-entry-html % nil {:target :kobo}) homographs))
-              ;; Make headword, inflections, section labels bold for Kobo's CSS-less WebKit popup
-              body (-> body
-                       (str/replace #"[\r\n]+" " ")
-                       (str/replace #"<span class=\"hw\">([^<]+)</span>" "<span class=\"hw\"><b>$1</b></span>")
-                       (str/replace #"<span class=\"conjf\">([^<]+)</span>" "<span class=\"conjf\"><b>$1</b></span>")
-                       (str/replace #"<span class=\"plw\">([^<]+)</span>" "<span class=\"plw\"><b>$1</b></span>")
-                       (str/replace #"<div class=\"sec-label\">([^<]+)</div>" "<div class=\"sec-label\"><small><b>$1</b></small></div>")
-                       (str/replace #"<div class=\"syn-group\">" "<div class=\"syn-group\"><b>")
-                       (str/replace #"</div><div class=\"syn-essay\">" "</b></div><div class=\"syn-essay\">"))]
+              body (str/replace body #"[\r\n]+" " ")]
           (when-not (str/blank? hw)
             (.write w "@ ")
             (.write w hw)
