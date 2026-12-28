@@ -194,7 +194,7 @@
       (str/replace #"\p{Mn}+" "")
       (str/escape ascii-ligature-map)))
 
-(defn- group-entries-by-primary
+(defn group-entries-by-primary
   "Merge homographs sharing the exact same primary headword (preserving entry order)
    and collect deduplicated synonyms (variant headwords, inflections, and ASCII-folded
    aliases for diacritic headwords)."
@@ -216,6 +216,13 @@
                :homographs homographs
                :syns       syns}))
           order)))
+
+(defn- ensure-grouped
+  "Accept either raw `entries` or precomputed `(group-entries-by-primary entries)`."
+  [entries-or-grouped]
+  (if (and (seq entries-or-grouped) (contains? (first entries-or-grouped) :homographs))
+    entries-or-grouped
+    (group-entries-by-primary entries-or-grouped)))
 
 ;;; ============================================================================
 ;;; 3. Apple Dictionary Exporter (XML + CSS + Info.plist)
@@ -307,7 +314,7 @@
         css-file  (io/file dir (str base-name ".css"))
         t0        (System/nanoTime)
         link-fn   (fn [word] (str "bword://" word))
-        grouped   (group-entries-by-primary entries)]
+        grouped   (ensure-grouped entries)]
     (.mkdirs dir)
     (spit css-file (slurp-resource "css/stardict.css"))
     (let [records
@@ -386,7 +393,7 @@
         css-text    (slurp-resource "css/mdict.css")
         t0          (System/nanoTime)
         link-fn     (fn [word] (str "entry://" word))
-        grouped     (group-entries-by-primary entries)
+        grouped     (ensure-grouped entries)
         prim-lc-set (into #{} (map #(str/lower-case (:primary %))) grouped)]
     (.mkdirs assets-dir)
     (spit (io/file dir css-name) css-text)
@@ -440,7 +447,7 @@
   (let [dir     (io/file out-dir)
         df-file (io/file dir (str base-name ".df"))
         t0      (System/nanoTime)
-        grouped (group-entries-by-primary entries)]
+        grouped (ensure-grouped entries)]
     (.mkdirs dir)
     (let [variants
           (with-open [^Writer w (io/writer df-file :encoding "UTF-8")]
@@ -489,7 +496,7 @@
                             :content-type "text/html;charset=utf-8"
                             :content      (str "<link rel=\"stylesheet\" type=\"text/css\" href=\"" css-key "\"/>"
                                                "<div class=\"w1913\">" body "</div>")}))
-                       (group-entries-by-primary entries))]
+                       (ensure-grouped entries))]
     (slob/write-slob! slob-file
                       (cons css-item art-items)
                       :tags {"label"        label

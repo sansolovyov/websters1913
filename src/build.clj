@@ -38,17 +38,18 @@
                                               :plist-path "out/apple_dict/Webster1913.plist"
                                               :output-dir "out/apple_dict/objects"}))
 
-      (println "5/8 Exporting StarDict 2.4.2 -> out/stardict/ ...")
-      (println "   " (ex/export-stardict! entries "out/stardict"))
+      (let [grouped (ex/group-entries-by-primary entries)]
+        (println "5/8 Exporting StarDict 2.4.2 -> out/stardict/ ...")
+        (println "   " (ex/export-stardict! grouped "out/stardict"))
 
-      (println "6/8 Exporting MDict source -> out/mdict/ ...")
-      (println "   " (ex/export-mdict! entries "out/mdict"))
+        (println "6/8 Exporting MDict source -> out/mdict/ ...")
+        (println "   " (ex/export-mdict! grouped "out/mdict"))
 
-      (println "7/8 Exporting Kobo dictfile -> out/kobo/ ...")
-      (println "   " (ex/export-kobo! entries "out/kobo"))
+        (println "7/8 Exporting Kobo dictfile -> out/kobo/ ...")
+        (println "   " (ex/export-kobo! grouped "out/kobo"))
 
-      (println "8/8 Exporting SLOB (Aard 2 / GoldenDict-ng) -> out/slob/webster1913.slob ...")
-      (println "   " (ex/export-slob! entries "out/slob")))
+        (println "8/8 Exporting SLOB (Aard 2 / GoldenDict-ng) -> out/slob/webster1913.slob ...")
+        (println "   " (ex/export-slob! grouped "out/slob"))))
 
     (println "Done.")
     (shutdown-agents)))

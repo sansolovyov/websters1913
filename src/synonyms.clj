@@ -5,20 +5,9 @@
    3. Paragraph-broken discrimination essay with bold-italic lead-in words (`b.syn-lead > i`)."
   (:require [abbrevs :as abbr]
             [clojure.string :as str]
-            [gcide :as g]))
+            [gcide :as g :refer [node-children node-tag non-blank-hiccup? trim-edge-strings]]))
 
-(defn- node-tag [n]
-  (when (vector? n) (first n)))
-
-(defn- node-children [n]
-  (if (map? (second n)) (nnext n) (rest n)))
-
-(defn- non-blank-hiccup? [x]
-  (cond
-    (nil? x) false
-    (string? x) (not (str/blank? x))
-    (sequential? x) (boolean (some non-blank-hiccup? x))
-    :else true))
+(set! *warn-on-reflection* true)
 
 (defn- strip-syn-prefix
   "Strip leading `<b>Syn.</b> — ` from `<syn>` children."
@@ -298,20 +287,6 @@
   "Splits the first sentence-ending period inside a string node when closing a semicolon-split
    definition chain (e.g. `\" is to enter by force. Thus, a person may \"`), avoiding abbreviations."
   #"(?s)^(.*?(?<!\bMr|\bMrs|\bMs|\bDr|\bSt|\bRev|\bProf|\bGen|\bCol|\bCapt|\bHon|\bVol|\bNo|\bFig|\bCh|\bSec|\bp|\bpp)[.!?][”\"’']?)\s+([A-Z“\"].*)$")
-
-(defn- trim-edge-strings
-  "Trim leading whitespace on first string node and trailing whitespace on last string node."
-  [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (let [s (str/triml (first v))]
-              (if (empty? s) (subvec v 1) (assoc v 0 s)))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (let [s (str/trimr (peek v))]
-              (if (empty? s) (pop v) (assoc v (dec (count v)) s)))
-            v)]
-    v))
 
 (defn- render-essay-body
   "Render a synonym discrimination essay as `[:div.syn-essay [:p.syn-para ...] ...]`,

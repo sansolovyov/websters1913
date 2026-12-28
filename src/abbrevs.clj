@@ -4,6 +4,8 @@
   (:require [clojure.string :as str])
   (:import [java.util.regex Pattern]))
 
+(set! *warn-on-reflection* true)
+
 (def ^:private pos-expansions
   {"n."              "noun"
    "a."              "adjective"
@@ -323,23 +325,32 @@
    "Ir."         "Irish"
    "Sp."         "Spanish"})
 
+(defn- compile-phrase-replacer
+  "Precompile a single longest-match-first alternation regex and lookup map for `phrases`."
+  [phrases]
+  (let [lookup (into {} phrases)
+        pat    (->> phrases
+                    (map first)
+                    (sort-by (comp - count))
+                    (map #(Pattern/quote %))
+                    (str/join "|")
+                    (#(re-pattern (str "(?<![A-Za-z])(?:" % ")(?![A-Za-z])"))))]
+    (fn ^String [^String s]
+      (str/replace s pat lookup))))
+
+(def ^:private replace-fld-phrases  (compile-phrase-replacer fld-phrase-expansions))
+(def ^:private replace-mark-phrases (compile-phrase-replacer mark-phrase-expansions))
+
 (defn- expand-abbrevs
-  [^String s phrases token-map]
-  (let [s1 (reduce (fn [acc [k v]]
-                     (str/replace acc
-                                  (re-pattern (str "(?<![A-Za-z])" (Pattern/quote k) "(?![A-Za-z])"))
-                                  v))
-                   s
-                   phrases)
-        s2 (str/replace s1
-                        #"[A-Za-zÖöëïüäæÆ]+\.?"
-                        (fn [tok]
-                          (or (get token-map tok)
-                              (get token-map (str/capitalize tok))
-                              tok)))]
-    (-> s2
-        (str/replace #"\s{2,}" " ")
-        str/trim)))
+  ^String [^String s phrase-replacer token-map]
+  (-> (phrase-replacer s)
+      (str/replace #"[A-Za-zÖöëïüäæÆ]+\.?"
+                   (fn [tok]
+                     (or (get token-map tok)
+                         (get token-map (str/capitalize tok))
+                         tok)))
+      (str/replace #"\s{2,}" " ")
+      str/trim))
 
 (defn strip-outer-parens
   [^String s]
@@ -373,7 +384,7 @@
    (e.g. `(Arch.)` -> `Architecture`, `(Bot. & Zool.)` -> `Botany & Zoology`)."
   [s]
   (let [inner (-> (or s "") str/trim strip-outer-parens str/trim)]
-    (expand-abbrevs inner fld-phrase-expansions fld-token-expansions)))
+    (expand-abbrevs inner replace-fld-phrases fld-token-expansions)))
 
 (defn format-mark
   "Strip outer `[...]` from `<mark>` and expand 1913 Webster usage labels
@@ -384,7 +395,7 @@
                   (str/replace #"^\[\s*" "")
                   (str/replace #"\s*\]$" "")
                   str/trim)]
-    (expand-abbrevs inner mark-phrase-expansions mark-token-expansions)))
+    (expand-abbrevs inner replace-mark-phrases mark-token-expansions)))
 
 (defn format-author
   [s]

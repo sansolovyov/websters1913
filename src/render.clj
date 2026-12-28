@@ -3,82 +3,29 @@
    (Apple Dictionary, StarDict, MDict, Kobo)."
   (:require [abbrevs :as abbr]
             [clojure.string :as str]
-            [gcide :as g]
+            [gcide :as g :refer [node-attrs node-children node-tag non-blank-hiccup? trim-edge-strings update-edge-strings]]
             [hiccup2.core :as h]
             [synonyms :as syn]))
 
+(set! *warn-on-reflection* true)
+
 (def ^:private nbsp (h/raw "&#160;"))
 
-(defn- node-tag [n]
-  (when (vector? n) (first n)))
+(defn- strip-outer-brackets-nodes [nodes]
+  (update-edge-strings nodes #(str/replace % #"^\s*\[\s*" "") #(str/replace % #"\s*\]\s*$" "")))
 
-(defn- node-children [n]
-  (if (map? (second n)) (nnext n) (rest n)))
+(defn- strip-outer-parens-nodes [nodes]
+  (-> nodes
+      (update-edge-strings #(str/replace % #"^\s*\(\s*" "") #(str/replace % #"\s*\)\s*$" ""))
+      trim-edge-strings))
 
-(defn- non-blank-hiccup? [x]
-  (cond
-    (nil? x) false
-    (string? x) (not (str/blank? x))
-    (sequential? x) (boolean (some non-blank-hiccup? x))
-    :else true))
-
-(defn- trim-edge-strings
-  [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (let [s (str/triml (first v))]
-              (if (empty? s) (subvec v 1) (assoc v 0 s)))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (let [s (str/trimr (peek v))]
-              (if (empty? s) (pop v) (assoc v (dec (count v)) s)))
-            v)]
-    v))
-
-(defn- strip-outer-brackets-nodes
-  "Strip leading '[' from first string and trailing ']' from last string of AST nodes."
-  [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (assoc v 0 (str/replace (first v) #"^\s*\[\s*" ""))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (assoc v (dec (count v)) (str/replace (peek v) #"\s*\]\s*$" ""))
-            v)]
-    v))
-
-(defn- strip-outer-parens-nodes
-  "Strip leading '(' from first string and trailing ')' from last string of AST nodes."
-  [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (assoc v 0 (str/replace (first v) #"^\s*\(\s*" ""))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (assoc v (dec (count v)) (str/replace (peek v) #"\s*\)\s*$" ""))
-            v)]
-    (trim-edge-strings v)))
-
-(defn- strip-trailing-dot-nodes
-  [nodes]
-  (let [v (vec nodes)]
-    (if (and (seq v) (string? (peek v)))
-      (assoc v (dec (count v)) (str/replace (peek v) #"\.\s*$" ""))
-      v)))
+(defn- strip-trailing-dot-nodes [nodes]
+  (update-edge-strings nodes nil #(str/replace % #"\.\s*$" "")))
 
 (defn- trim-infl-forms-nodes
   "Trim leading/trailing separators (`,`, `;`, `.`, `&`, whitespace) from inflection form nodes."
   [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (let [s (str/replace (first v) #"^[,;.\s&]+" "")]
-              (if (empty? s) (subvec v 1) (assoc v 0 s)))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (let [s (str/replace (peek v) #"[,;.\s&]+$" "")]
-              (if (empty? s) (pop v) (assoc v (dec (count v)) s)))
-            v)]
-    v))
+  (update-edge-strings nodes #(str/replace % #"^[,;.\s&]+" "") #(str/replace % #"[,;.\s&]+$" "") true))
 
 (defn clean-html
   "Normalize whitespace artifacts left when missing `<pr>` nodes are skipped,
@@ -218,20 +165,16 @@
 (defn- render-mhw-clean
   "Render an `<mhw>` node cleanly without GCIDE's `{ ... , }` braces."
   [mhw-node link-fn]
-  (let [v (vec (rest mhw-node))
-        v (if (and (seq v) (string? (first v)))
-            (assoc v 0 (str/replace (first v) #"^\s*\{\s*" ""))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (assoc v (dec (count v)) (str/replace (peek v) #"[,;\s]*\}\s*$" ""))
-            v)]
+  (let [v (update-edge-strings (rest mhw-node)
+                               #(str/replace % #"^\s*\{\s*" "")
+                               #(str/replace % #"[,;\s]*\}\s*$" ""))]
     (keep (fn [c]
             (cond
               (= "hw" (node-tag c))
               [:span.hw (g/node->text c)]
 
               (= "pr" (node-tag c))
-              (when-not (:missing (when (map? (second c)) (second c)))
+              (when-not (:missing (node-attrs c))
                 [:span.mhw-pr (node->hiccup c link-fn)])
 
               (and (string? c) (str/includes? c "‖"))
@@ -449,16 +392,23 @@
         (non-blank-hiccup? au-chs)
         (conj nbsp (into [:span.quote-au] au-chs))))))
 
-(defn- render-sense-nodes
-  [nodes link-fn]
-  (let [seen-def? (atom false)]
-    (keep (fn [n]
-            (let [t (node-tag n)]
-              (when (= t "def") (reset! seen-def? true))
-              (if (and (= t "sd") @seen-def?)
-                (list [:br.sd-br] [:b.sd (g/node->text n)])
-                (node->hiccup n link-fn))))
-          (trim-edge-strings nodes))))
+(defn- render-nodes-with-sd-breaks
+  "Render `nodes` to Hiccup, inserting `[:br.sd-br]` before any `<sd>` that appears
+   after `trigger-tag` (`\"def\"` in senses, `\"cd\"` in collocation phrases)."
+  [nodes trigger-tag link-fn]
+  (first
+    (reduce (fn [[acc seen?] n]
+              (let [t     (node-tag n)
+                    seen' (or seen? (= t trigger-tag))
+                    el    (if (and (= t "sd") seen')
+                            (list [:br.sd-br] [:b.sd (g/node->text n)])
+                            (node->hiccup n link-fn))]
+                [(cond-> acc (some? el) (conj el)) seen']))
+            [[] false]
+            nodes)))
+
+(defn- render-sense-nodes [nodes link-fn]
+  (render-nodes-with-sd-breaks (trim-edge-strings nodes) "def" link-fn))
 
 (defn- extract-leading-sn
   [nodes]
@@ -527,35 +477,19 @@
     {:intro intro :items items}))
 
 (defn- strip-edge-dashes [nodes]
-  (let [v (vec nodes)
-        v (if (and (seq v) (string? (first v)))
-            (assoc v 0 (str/replace (first v) #"^\s*[—–]\s*" ""))
-            v)
-        v (if (and (seq v) (string? (peek v)))
-            (assoc v (dec (count v)) (str/replace (peek v) #"\s*[—–]\s*$" ""))
-            v)]
-    (trim-edge-strings v)))
+  (-> nodes
+      (update-edge-strings #(str/replace % #"^\s*[—–]\s*" "") #(str/replace % #"\s*[—–]\s*$" ""))
+      trim-edge-strings))
 
 (defn- strip-note-hand
   "Remove leading `☞ ` inside a `[\"note\" ...]` node."
   [note-node]
-  (let [attrs (when (map? (second note-node)) (second note-node))
-        chs   (vec (node-children note-node))
-        chs'  (if (and (seq chs) (string? (first chs)))
-                (assoc chs 0 (str/replace (first chs) #"^☞\s*" ""))
-                chs)]
+  (let [attrs (node-attrs note-node)
+        chs'  (update-edge-strings (node-children note-node) #(str/replace % #"^☞\s*" "") nil)]
     (into (if attrs ["note" attrs] ["note"]) chs')))
 
-(defn- render-phrase-nodes
-  [nodes link-fn]
-  (let [seen-cd? (atom false)]
-    (keep (fn [n]
-            (let [t (node-tag n)]
-              (when (= t "cd") (reset! seen-cd? true))
-              (if (and (= t "sd") @seen-cd?)
-                (list [:br.sd-br] [:b.sd (g/node->text n)])
-                (node->hiccup n link-fn))))
-          (strip-edge-dashes nodes))))
+(defn- render-phrase-nodes [nodes link-fn]
+  (render-nodes-with-sd-breaks (strip-edge-dashes nodes) "cd" link-fn))
 
 (defn- render-collocation-section
   [paragraphs link-fn]

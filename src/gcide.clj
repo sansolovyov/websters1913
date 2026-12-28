@@ -3,7 +3,10 @@
             [clojure.data.xml :as xml]
             [clojure.java.io :as io]
             [clojure.string :as str])
-  (:import [java.text Normalizer Normalizer$Form]))
+  (:import [java.io File Writer]
+           [java.text Normalizer Normalizer$Form]))
+
+(set! *warn-on-reflection* true)
 
 ;;; ============================================================================
 ;;; 1. Entities & Character Escapes (from data/gcide/webfont.txt + pronunc.txt)
@@ -406,6 +409,52 @@
 (defn- element? [x]
   (instance? clojure.data.xml.node.Element x))
 
+(defn node-tag
+  "Return the string tag name of a Hiccup AST vector node, or nil."
+  [n]
+  (when (vector? n) (first n)))
+
+(defn node-attrs
+  "Return the optional attribute map of a Hiccup AST vector node, or nil."
+  [n]
+  (when (and (vector? n) (map? (second n))) (second n)))
+
+(defn node-children
+  "Return the child sequence of a Hiccup AST vector node."
+  [n]
+  (if (map? (second n)) (nnext n) (rest n)))
+
+(defn non-blank-hiccup?
+  "True if a Hiccup tree contains at least one non-blank string or element."
+  [x]
+  (cond
+    (nil? x)        false
+    (string? x)     (not (str/blank? x))
+    (sequential? x) (boolean (some non-blank-hiccup? x))
+    :else           true))
+
+(defn update-edge-strings
+  "Apply `left-fn` to the first element (if a string) and `right-fn` to the last element
+   (if a string) of `nodes`. When `drop-empty?` is true, drop edge strings that become empty."
+  ([nodes left-fn right-fn]
+   (update-edge-strings nodes left-fn right-fn false))
+  ([nodes left-fn right-fn drop-empty?]
+   (let [v (vec nodes)
+         v (if (and left-fn (seq v) (string? (first v)))
+             (let [s (left-fn (first v))]
+               (if (and drop-empty? (empty? s)) (subvec v 1) (assoc v 0 s)))
+             v)
+         v (if (and right-fn (seq v) (string? (peek v)))
+             (let [s (right-fn (peek v))]
+               (if (and drop-empty? (empty? s)) (pop v) (assoc v (dec (count v)) s)))
+             v)]
+     v)))
+
+(defn trim-edge-strings
+  "Trim leading whitespace on the first string node and trailing whitespace on the last."
+  [nodes]
+  (update-edge-strings nodes str/triml str/trimr true))
+
 (defn- merge-adjacent-strings
   "Merge consecutive strings and collapse consecutive [\"unknown\"] placeholders into one."
   [nodes]
@@ -630,91 +679,88 @@
 ;;; 5. Entry Grouping & Full Corpus Export to JSONL
 ;;; ============================================================================
 
+(defn- flush-entry
+  [{:keys [seq-num entries current] :as st} letter]
+  (if-let [{:keys [entry crossrefs]} current]
+    (if (some #(seq (:body %)) (:paragraphs entry))
+      (let [n           (inc (long seq-num))
+            all-sources (->> (:paragraphs entry) (mapcat :sources) distinct vec)
+            all-ers     (vec (distinct crossrefs))
+            final-entry (cond-> (assoc entry
+                                       :id (format "%s-%06d" letter n)
+                                       :sources all-sources)
+                          (seq all-ers) (assoc :crossrefs all-ers))]
+        (assoc st :seq-num n :entries (conj entries final-entry) :current nil))
+      (assoc st :current nil))
+    st))
+
 (defn parse-file-entries
   "Parse a single GCIDE letter file (e.g. data/gcide/CIDE.A) into a vector of
    clean entry maps ready for JSONL serialization."
   ([file] (parse-file-entries file nil))
   ([file unknown-atom]
-   (let [letter  (str/replace (.getName (io/file file)) #"^CIDE\." "")
-         raw     (slurp file :encoding "ISO-8859-1")
-         xstr    (normalize-to-xml raw unknown-atom)
-         root    (xml/parse-str xstr)
-         page    (atom nil)
-         seq-num (atom 0)
-         entries (transient [])
-         current (atom nil)
-         flush!  (fn []
-                   (when-let [{:keys [entry crossrefs]} @current]
-                     ;; Drop commented-out ghost stubs whose paragraphs have no body at all
-                     (when (some #(seq (:body %)) (:paragraphs entry))
-                       (let [n (swap! seq-num inc)
-                             all-sources (->> (:paragraphs entry)
-                                              (mapcat :sources)
-                                              distinct
-                                              vec)
-                             all-ers (vec (distinct crossrefs))]
-                         (conj! entries
-                                (cond-> (assoc entry
-                                               :id (format "%s-%06d" letter n)
-                                               :sources all-sources)
-                                  (seq all-ers) (assoc :crossrefs all-ers)))))
-                     (reset! current nil)))]
-     (doseq [el (:content root)
-             :when (element? el)]
-       (case (name (:tag el))
-         "page"
-         (reset! page (parse-long (get-in el [:attrs :n])))
+   (let [letter (str/replace (.getName (io/file file)) #"^CIDE\." "")
+         root   (-> (slurp file :encoding "ISO-8859-1")
+                    (normalize-to-xml unknown-atom)
+                    xml/parse-str)
+         final  (reduce
+                  (fn [st el]
+                    (case (name (:tag el))
+                      "page"
+                      (assoc st :page (parse-long (get-in el [:attrs :n])))
 
-         "p"
-         (let [p-hiccup (xml->node el)
-               inner-pages (find-tags p-hiccup #{"page"})
-               _ (when-let [last-pg (last inner-pages)]
-                   (reset! page (parse-long (get-in last-pg [1 :n]))))]
-           (when-not (letter-header-paragraph? p-hiccup)
-             (let [{:keys [_entries _headwords _pronunciations _pos _crossrefs paragraph]}
-                   (parse-paragraph p-hiccup @page)]
-               (cond
-                 ;; Pure page-marker / empty paragraph with no entry header
-                 (and (empty? _entries) (empty? _headwords) (empty? (:body paragraph)))
-                 nil
+                      "p"
+                      (let [p-hiccup (xml->node el)
+                            page'    (if-let [last-pg (last (find-tags p-hiccup #{"page"}))]
+                                       (parse-long (get-in last-pg [1 :n]))
+                                       (:page st))
+                            st'      (assoc st :page page')]
+                        (if (letter-header-paragraph? p-hiccup)
+                          st'
+                          (let [{:keys [_entries _headwords _pronunciations _pos _crossrefs paragraph]}
+                                (parse-paragraph p-hiccup page')]
+                            (cond
+                              ;; Pure page-marker / empty paragraph with no entry header
+                              (and (empty? _entries) (empty? _headwords) (empty? (:body paragraph)))
+                              st'
 
-                 ;; New entry starts whenever <ent> or <hw> is present
-                 (or (seq _entries) (seq _headwords))
-                 (let [ents (if (seq _entries)
-                              _entries
-                              (mapv #(-> % (str/replace #"[·′″‖]" "") str/trim)
-                                    _headwords))]
-                   (flush!)
-                   (reset! current
-                           {:entry (cond-> {:letter     letter
-                                            :entries    ents
-                                            :headwords  _headwords
-                                            :paragraphs [paragraph]}
-                                     (:page paragraph)     (assoc :page (:page paragraph))
-                                     (seq _pronunciations) (assoc :pronunciations _pronunciations)
-                                     (seq _pos)            (assoc :pos _pos))
-                            :crossrefs _crossrefs}))
+                              ;; New entry starts whenever <ent> or <hw> is present
+                              (or (seq _entries) (seq _headwords))
+                              (let [ents (if (seq _entries)
+                                           _entries
+                                           (mapv #(-> % (str/replace #"[·′″‖]" "") str/trim)
+                                                 _headwords))]
+                                (-> (flush-entry st' letter)
+                                    (assoc :current
+                                           {:entry     (cond-> {:letter     letter
+                                                                :entries    ents
+                                                                :headwords  _headwords
+                                                                :paragraphs [paragraph]}
+                                                         (:page paragraph)     (assoc :page (:page paragraph))
+                                                         (seq _pronunciations) (assoc :pronunciations _pronunciations)
+                                                         (seq _pos)            (assoc :pos _pos))
+                                            :crossrefs _crossrefs})))
 
-                 ;; Continuation paragraph belonging to current entry
-                 @current
-                 (swap! current (fn [cur]
-                                  (-> cur
-                                      (update-in [:entry :paragraphs] conj paragraph)
-                                      (update :crossrefs into _crossrefs))))
+                              ;; Continuation paragraph belonging to current entry
+                              (:current st')
+                              (-> st'
+                                  (update-in [:current :entry :paragraphs] conj paragraph)
+                                  (update-in [:current :crossrefs] into _crossrefs))
 
-                 ;; Front-matter before first entry (e.g. Locke epigraph) -> skip
-                 :else nil))))
+                              ;; Front-matter before first entry (e.g. Locke epigraph) -> skip
+                              :else st'))))
 
-         nil))
-     (flush!)
-     (persistent! entries))))
+                      st))
+                  {:page nil :seq-num 0 :entries [] :current nil}
+                  (filter element? (:content root)))]
+     (:entries (flush-entry final letter)))))
 
 (defn cide-files
   ([] (cide-files "data/gcide"))
   ([dir]
    (->> (file-seq (io/file dir))
-        (filter #(re-matches #"CIDE\.[A-Z]" (.getName %)))
-        (sort-by #(.getName %))
+        (filter #(re-matches #"CIDE\.[A-Z]" (.getName ^File %)))
+        (sort-by #(.getName ^File %))
         vec)))
 
 (defn export-jsonl!
@@ -722,27 +768,31 @@
    Returns summary stats."
   ([out-path] (export-jsonl! "data/gcide" out-path))
   ([gcide-dir out-path]
-   (let [t0 (System/nanoTime)
+   (let [t0           (System/nanoTime)
          unknown-ents (atom {})
-         files (cide-files gcide-dir)
-         total-entries (atom 0)
-         total-paras (atom 0)
-         sources-freq (atom {})]
+         files        (cide-files gcide-dir)]
      (io/make-parents (io/file out-path))
-     (with-open [w (io/writer out-path :encoding "UTF-8")]
-       (doseq [f files]
-         (let [entries (parse-file-entries f unknown-ents)]
-           (swap! total-entries + (count entries))
-           (doseq [e entries]
-             (swap! total-paras + (count (:paragraphs e)))
-             (doseq [s (:sources e)]
-               (swap! sources-freq update s (fnil inc 0)))
-             (.write w (json/write-str e))
-             (.write w "\n")))))
-     {:files           (count files)
-      :entries         @total-entries
-      :paragraphs      @total-paras
-      :unknown-ents    @unknown-ents
-      :top-sources     (vec (take 10 (sort-by (comp - val) @sources-freq)))
-      :out-path        out-path
-      :elapsed-sec     (/ (Math/round (/ (- (System/nanoTime) t0) 1e7)) 100.0)})))
+     (let [{:keys [entries paragraphs sources-freq]}
+           (with-open [^Writer w (io/writer out-path :encoding "UTF-8")]
+             (reduce
+               (fn [acc f]
+                 (reduce
+                   (fn [{:keys [^long entries ^long paragraphs sources-freq]} e]
+                     (.write w ^String (json/write-str e))
+                     (.write w "\n")
+                     {:entries      (inc entries)
+                      :paragraphs   (+ paragraphs (count (:paragraphs e)))
+                      :sources-freq (reduce (fn [m s] (update m s (fnil inc 0)))
+                                            sources-freq
+                                            (:sources e))})
+                   acc
+                   (parse-file-entries f unknown-ents)))
+               {:entries 0 :paragraphs 0 :sources-freq {}}
+               files))]
+       {:files        (count files)
+        :entries      entries
+        :paragraphs   paragraphs
+        :unknown-ents @unknown-ents
+        :top-sources  (vec (take 10 (sort-by (comp - val) sources-freq)))
+        :out-path     out-path
+        :elapsed-sec  (/ (Math/round (/ (- (System/nanoTime) t0) 1e7)) 100.0)}))))
