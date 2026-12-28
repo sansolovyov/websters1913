@@ -1,6 +1,6 @@
 # Webster's Revised Unabridged Dictionary (1913)
 
-A clean, high-fidelity digital edition of *Webster's Revised Unabridged Dictionary (1913)* built in Clojure, with **Apple Dictionary (`.dictionary`)**, **MDict (`.mdx`/`.mdd`)**, **StarDict 2.4.2**, **Kobo (`dicthtml-*.zip`)**, and canonical **JSONL** exports.
+A clean, high-fidelity digital edition of *Webster's Revised Unabridged Dictionary (1913)* built in Clojure, with **Apple Dictionary (`.dictionary`)**, **SLOB (`.slob` for Aard 2 / GoldenDict-ng)**, **MDict (`.mdx`/`.mdd`)**, **StarDict 2.4.2**, **Kobo (`dicthtml-*.zip`)**, and canonical **JSONL** exports.
 
 ## Why This Exists
 
@@ -64,8 +64,9 @@ Then restart `Dictionary.app` (`Cmd+Q` and reopen) and enable **Webster's 1913 U
 | `src/abbrevs.clj` | 1913 Webster abbreviation expansion tables (POS, inflections, domains, usage marks, authors) |
 | `src/synonyms.clj` | Synonym list, group heading, and discrimination essay structuring in Hiccup |
 | `src/render.clj` | Shared semantic Hiccup 2 → XHTML renderer used by all 4 dictionary formats |
-| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, Apple Dictionary, StarDict 2.4.2, MDict & Kobo exporters |
+| `src/export.clj` | 1913 filter, sibling pronunciation inheritance, Apple Dictionary, SLOB, StarDict 2.4.2, MDict & Kobo exporters |
 | `src/apple_dict.clj` | Pure-Clojure cross-platform Apple `.dictionary` compiler (`Body.data`, `KeyText.*`, `EntryID.*`, `Info.plist`) |
+| `src/slob.clj` | Pure-Clojure `.slob` (Aard 2 / GoldenDict-ng) binary writer & reader with ICU4J UCA collation and zlib bins |
 | `src/build.clj` | CLI entry point for `clojure -M:build` |
 | `src/gcide_test.clj` | Unit & round-trip tests covering GCIDE parsing, patches, Hiccup rendering, all 4 formats, and Apple `.dictionary` compilation |
 | `resources/` | Standalone stylesheets (`css/apple.css`, `css/mdict.css`, `css/stardict.css`) and `apple/Info.plist` |

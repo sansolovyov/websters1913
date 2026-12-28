@@ -3,7 +3,8 @@
  {org.clojure/clojure   {:mvn/version "1.12.0"}
   org.clojure/data.xml  {:mvn/version "0.2.0-alpha10"}
   org.clojure/data.json {:mvn/version "2.5.2"}
-  hiccup/hiccup         {:mvn/version "2.0.0"}}
+  hiccup/hiccup         {:mvn/version "2.0.0"}
+  com.ibm.icu/icu4j     {:mvn/version "76.1"}}
  :aliases
  {:dev   {:jvm-opts ["-Djdk.attach.allowAttachSelf"]}
   :build {:main-opts ["-m" "build"]}

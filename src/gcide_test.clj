@@ -7,8 +7,10 @@
             [clojure.test :refer [deftest is testing]]
             [export :as ex]
             [gcide :as g]
-            [scan-patch :as sp])
-  (:import [java.io ByteArrayOutputStream]
+            [scan-patch :as sp]
+            [slob :as slob])
+  (:import [com.ibm.icu.text Collator]
+           [java.io ByteArrayOutputStream]
            [java.nio ByteBuffer ByteOrder]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
@@ -222,7 +224,33 @@
           (is (= 2 (:wordcount kres)))
           (is (= 3 (:variants kres)))
           (is (str/includes? kdf "@ Conquer\n& Conquered\n& Conquering\n<html>\n"))
-          (is (str/includes? kdf "@ Aërobic\n& Aerobic\n<html>\n"))))))
+          (is (str/includes? kdf "@ Aërobic\n& Aerobic\n<html>\n"))))
+      (testing "SLOB exporter produces valid binary with ICU lookup, aliases, and embedded CSS"
+        (let [tmp-slob (io/file tmp-root "slob")
+              res      (ex/export-slob! entries (.getAbsolutePath tmp-slob))
+              reader   (slob/read-slob (:out-path res))
+              lookup   (:lookup reader)]
+          (is (= 3 (:blob-count reader))) ; CSS + Conquer + Aërobic
+          (is (= 6 (:ref-count reader)))  ; CSS + Conquer + Conquered + Conquering + Aërobic + Aerobic
+          (is (= "zlib" (:compression reader)))
+          (is (= "Webster's 1913 Unabridged" (get-in reader [:tags "label"])))
+          (let [css-hits (lookup "~/css/webster1913.css")
+                conq     (lookup "Conquer")
+                conqed   (lookup "Conquered")
+                aero     (lookup "aerobic" Collator/PRIMARY)]
+            (is (= 1 (count css-hits)))
+            (is (= "text/css;charset=utf-8" (:content-type (first css-hits))))
+            (is (= 1 (count conq)))
+            (is (= 1 (count conqed)))
+            ;; Conquer and Conquered share the exact same underlying bin/item blob
+            (is (= [(:bin-index (first conq)) (:item-index (first conq))]
+                   [(:bin-index (first conqed)) (:item-index (first conqed))]))
+            (let [html (String. ^bytes (:content (first conq)) StandardCharsets/UTF_8)]
+              (is (str/includes? html "href=\"~/css/webster1913.css\""))
+              (is (str/includes? html "<ol class=\"senses-list\">"))
+              (is (str/includes? html "<hr class=\"homograph-sep\"/>")))
+            ;; Primary-strength ICU lookup finds both Aerobic and Aërobic
+            (is (>= (count aero) 1)))))))
 
   (testing "Synonym essays split semicolon-delimited definitions (Attack) and edge-case headings"
     (let [entries [{:id "A-1"
@@ -302,84 +330,96 @@
       (.toByteArray out)
       (finally (.end inf)))))
 
+(defn- decode-body-at
+  "Decompress a single `Body.data` record at relative offset `bid`."
+  [^bytes body ^long bid]
+  (let [pos       (+ 0x40 bid)
+        rec-total (read-u32-le body pos)
+        plen      (read-u32-le body (+ pos 4))
+        ulen      (read-u32-le body (+ pos 8))
+        dec-bytes (zlib-decompress body (+ pos 12) (- plen 4))]
+    (assert (= rec-total (+ plen 4)))
+    (assert (= (alength dec-bytes) ulen))
+    (String. dec-bytes StandardCharsets/UTF_8)))
+
+(defn- decode-key-item
+  "Decode one variable-field `KeyText.data` record item `[body-xml flags [kw hw et anchor yomi]]`."
+  [^bytes body ^bytes dat ^long ist ^long ilen]
+  (let [bid       (read-u32-le dat ist)
+        flags     (read-u16-le dat (+ ist 4))
+        [end flds] (reduce (fn [[^long q acc] _]
+                             (let [flen (read-u16-le dat q)
+                                   sval (String. dat (int (+ q 2)) (int flen) StandardCharsets/UTF_16LE)]
+                               [(+ q 2 flen) (conj acc sval)]))
+                           [(+ ist 6) []]
+                           (range 5))]
+    (assert (= (- end ist) ilen))
+    [(decode-body-at body bid) flags flds]))
+
+(defn- decode-heap-items
+  "Decode all items of a `KeyText.data` or `EntryID.data` heap record at `rel-off`."
+  [^bytes body ^bytes dat ^long rel-off ref?]
+  (let [pos   (+ 0x40 rel-off)
+        rtot  (read-u32-le dat pos)
+        plen  (read-u32-le dat (+ pos 4))
+        pbase (+ pos 8)
+        nrec  (read-u32-le dat pbase)]
+    (assert (= rtot (+ plen 4)))
+    (loop [r 0 p (+ pbase 4) acc []]
+      (if (= r nrec)
+        (do (assert (= (- p pbase) plen)) acc)
+        (let [ilen (read-u16-le dat p)
+              ist  (+ p 2)
+              item (if ref?
+                     (decode-body-at body (read-u32-le dat ist))
+                     (decode-key-item body dat ist ilen))]
+          (recur (inc r) (+ ist ilen) (conj acc item)))))))
+
+(defn- walk-eirt-trie
+  "Traverse an `'eirt'` double-array trie file and decode every leaf record from `dat`."
+  [^bytes body ^bytes idx ^bytes dat ref?]
+  (let [magic    (String. idx 0x40 4 StandardCharsets/US_ASCII)
+        hsz      (read-u32-le idx 0x44)
+        flags    (read-u32-le idx 0x48)
+        max-st   (read-u32-le idx 0x4C)
+        arr-off  (+ 0x40 hsz)
+        base-at  #(read-i32-le idx (+ arr-off (* % 8)))
+        check-at #(read-i32-le idx (+ arr-off (* % 8) 4))]
+    (assert (and (= magic "eirt") (= hsz 16) (= flags 0x00010101)))
+    (loop [stack [[1 []]] out {}]
+      (if (empty? stack)
+        out
+        (let [[s path] (peek stack)
+              stack'   (pop stack)
+              b        (base-at s)]
+          (if (<= b 0)
+            (recur stack' out)
+            (let [out'   (if (and (<= b max-st) (= (check-at b) s))
+                           (let [leaf-b (base-at b)
+                                 kbytes (byte-array (map unchecked-byte path))
+                                 kstr   (String. kbytes StandardCharsets/UTF_16LE)]
+                             (assert (neg? leaf-b))
+                             (assoc out kstr (decode-heap-items body dat (- leaf-b) ref?)))
+                           out)
+                  next-s (reduce (fn [st byte-val]
+                                   (let [t (+ b byte-val 1)]
+                                     (if (and (<= t max-st) (= (check-at t) s))
+                                       (conj st [t (conj path byte-val)])
+                                       st)))
+                                 stack'
+                                 (range 256))]
+              (recur next-s out'))))))))
+
 (defn- decode-apple-bundle
   "Pure-Clojure decoder for an IDXDictionaryVersion 1 `.dictionary` bundle."
   [bundle-dir]
-  (let [contents (io/file bundle-dir "Contents")
-        body     (Files/readAllBytes (.toPath (io/file contents "Body.data")))
-        get-body (fn [bid]
-                   (let [pos       (+ 0x40 (long bid))
-                         rec-total (read-u32-le body pos)
-                         plen      (read-u32-le body (+ pos 4))
-                         _         (assert (= rec-total (+ plen 4)))
-                         ulen      (read-u32-le body (+ pos 8))
-                         dec-bytes (zlib-decompress body (+ pos 12) (- plen 4))]
-                     (assert (= (alength dec-bytes) ulen))
-                     (String. dec-bytes StandardCharsets/UTF_8)))
-        walk     (fn [idx-name data-name is-ref?]
-                   (let [idx    (Files/readAllBytes (.toPath (io/file contents idx-name)))
-                         dat    (Files/readAllBytes (.toPath (io/file contents data-name)))
-                         magic  (String. idx 0x40 4 StandardCharsets/US_ASCII)
-                         hsz    (read-u32-le idx 0x44)
-                         flags  (read-u32-le idx 0x48)
-                         max-st (read-u32-le idx 0x4C)
-                         _      (assert (and (= magic "eirt") (= hsz 16) (= flags 0x00010101)))
-                         arr-off (+ 0x40 hsz)
-                         base-at  (fn [i] (read-i32-le idx (+ arr-off (* i 8))))
-                         check-at (fn [i] (read-i32-le idx (+ arr-off (* i 8) 4)))]
-                     (loop [stack [[1 []]] out {}]
-                       (if (empty? stack)
-                         out
-                         (let [[s path] (peek stack)
-                               stack'   (pop stack)
-                               b        (base-at s)]
-                           (if (<= b 0)
-                             (recur stack' out)
-                             (let [out' (if (and (<= b max-st) (= (check-at b) s))
-                                          (let [leaf-b (base-at b)
-                                                _      (assert (neg? leaf-b))
-                                                pos    (+ 0x40 (- leaf-b))
-                                                rtot   (read-u32-le dat pos)
-                                                plen   (read-u32-le dat (+ pos 4))
-                                                _      (assert (= rtot (+ plen 4)))
-                                                pbase  (+ pos 8)
-                                                nrec   (read-u32-le dat pbase)
-                                                recs   (loop [r 0 p (+ pbase 4) acc []]
-                                                         (if (= r nrec)
-                                                           (do (assert (= (- p pbase) plen)) acc)
-                                                           (let [ilen (read-u16-le dat p)
-                                                                 ist  (+ p 2)]
-                                                             (if is-ref?
-                                                               (recur (inc r) (+ ist ilen)
-                                                                      (conj acc (get-body (read-u32-le dat ist))))
-                                                               (let [bid (read-u32-le dat ist)
-                                                                     fl  (read-u16-le dat (+ ist 4))
-                                                                     [q flds]
-                                                                     (loop [fi 0 q (+ ist 6) fs []]
-                                                                       (if (= fi 5)
-                                                                         [q fs]
-                                                                         (let [flen (read-u16-le dat q)
-                                                                               sval (String. dat (int (+ q 2)) (int flen) StandardCharsets/UTF_16LE)]
-                                                                           (recur (inc fi) (+ q 2 flen) (conj fs sval)))))]
-                                                                 (assert (= (- q ist) ilen))
-                                                                 (recur (inc r) (+ ist ilen)
-                                                                        (conj acc [(get-body bid) fl flds])))))))
-                                                kbytes (byte-array (map unchecked-byte path))
-                                                kstr   (String. kbytes StandardCharsets/UTF_16LE)]
-                                            (assoc out kstr recs))
-                                          out)
-                                   next-s (reduce (fn [st byte-val]
-                                                    (let [t (+ b byte-val 1)]
-                                                      (if (and (<= t max-st) (= (check-at t) s))
-                                                        (conj st [t (conj path byte-val)])
-                                                        st)))
-                                                  stack'
-                                                  (range 256))]
-                               (recur next-s out'))))))))]
+  (let [contents   (io/file bundle-dir "Contents")
+        read-bytes #(Files/readAllBytes (.toPath (io/file contents %)))
+        body       (read-bytes "Body.data")]
     {:plist (ad/read-xml-plist (io/file contents "Info.plist"))
      :css   (slurp (io/file contents "DefaultStyle.css") :encoding "UTF-8")
-     :keys  (walk "KeyText.index" "KeyText.data" false)
-     :refs  (walk "EntryID.index" "EntryID.data" true)}))
+     :keys  (walk-eirt-trie body (read-bytes "KeyText.index") (read-bytes "KeyText.data") false)
+     :refs  (walk-eirt-trie body (read-bytes "EntryID.index") (read-bytes "EntryID.data") true)}))
 
 (deftest apple-dict-compiler-test
   (testing "key normalization and supplementary diacritic/ligature expansion"
@@ -398,35 +438,27 @@
   (testing "empty double-array trie produces valid 64+4096 byte 'eirt' file"
     (let [tmp (.toFile (Files/createTempDirectory "apple-trie-test" (make-array java.nio.file.attribute.FileAttribute 0)))
           f   (io/file tmp "empty.index")
-          tr  (ad/make-trie-builder)]
-      (ad/trie-build! tr [])
-      (let [{:keys [size max-state]} (ad/trie-write! tr f)]
-        (is (= (+ 64 4096) size))
-        (is (= 1 max-state)))))
+          {:keys [size max-state]} (ad/write-trie! f [])]
+      (is (= (+ 64 4096) size))
+      (is (= 1 max-state))))
 
-  (testing "synthetic .dictionary bundle round-trip (keys, refs, priority, yomi, anchor, diacritics, plist)"
+  (testing "synthetic .dictionary bundle round-trip (keys, refs, priority, yomi, anchor, diacritics, CR/same-line streaming, plist)"
     (let [tmp        (.toFile (Files/createTempDirectory "apple-dict-rt" (make-array java.nio.file.attribute.FileAttribute 0)))
           xml-file   (io/file tmp "test.xml")
           css-file   (io/file tmp "test.css")
           plist-file (io/file tmp "test.plist")
           out-dir    (io/file tmp "out")]
       (spit xml-file
-            (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                 "<d:dictionary xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:d=\"http://www.apple.com/DTDs/DictionaryService-1.0.rng\">\n"
-                 "<d:entry id=\"front_matter\" d:title=\"Front Matter\">\n"
-                 "  <h1>Test Dict</h1>\n"
-                 "</d:entry>\n"
-                 "<d:entry id=\"e1\" d:title=\"Caf\u00e9\" d:parental-control=\"1\" d:yomi=\"\u304b\u3075\u3047\">\n"
-                 "  <d:index d:value=\"Caf\u00e9\" d:priority=\"2\"/>\n"
-                 "  <d:index d:value=\"co-operate\" d:title=\"Co-operate\" d:anchor=\"sec1\"/>\n"
-                 "  <d:index><d:index_value>\u00c6sop</d:index_value><d:index_title>\u00c6sop</d:index_title></d:index>\n"
-                 "  <p>See <a href=\"x-dictionary:r:e2\">second</a> and <a href=\"x-dictionary:r:e3:com.example.test\">third</a>.</p>\n"
-                 "</d:entry>\n"
-                 "<d:entry id=\"e2\" d:title=\"Second\">\n"
-                 "  <d:index d:value=\"second\"/>\n"
-                 "  <d:index d:value=\"second\"/>\n"
-                 "  <p>Body 2</p>\n"
-                 "</d:entry>\n"
+            (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r"
+                 "<d:dictionary xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:d=\"http://www.apple.com/DTDs/DictionaryService-1.0.rng\">\r"
+                 "<d:entry id=\"front_matter\" d:title=\"Front Matter\"><h1>Test Dict</h1></d:entry>"
+                 "<d:entry id=\"e1\" d:title=\"Caf\u00e9\" d:parental-control=\"1\" d:yomi=\"\u304b\u3075\u3047\">\r"
+                 "  <d:index d:value=\"Caf\u00e9\" d:priority=\"2\"/>\r"
+                 "  <d:index d:value=\"co-operate\" d:title=\"Co-operate\" d:anchor=\"sec1\"/>\r"
+                 "  <d:index><d:index_value>\u00c6sop</d:index_value><d:index_title>\u00c6sop</d:index_title></d:index>\r"
+                 "  <p>See <a href=\"x-dictionary:r:e2\">second</a> and <a href=\"x-dictionary:r:e3:com.example.test\">third</a>.</p>\r"
+                 "</d:entry>"
+                 "<d:entry id=\"e2\" d:title=\"Second\"><d:index d:value=\"second\"/><d:index d:value=\"second\"/><p>Body 2</p></d:entry>"
                  "<d:entry id=\"e3\" d:title=\"Third\">\n"
                  "  <d:index d:value=\"Stra\u00dfe\"/>\n"
                  "  <p>Body 3</p>\n"

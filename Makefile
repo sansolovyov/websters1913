@@ -10,7 +10,7 @@ help:
 	@echo "Targets:"
 	@echo "  make download-gcide      Download & extract GCIDE 0.54 into data/gcide/"
 	@echo "  make test                Run Clojure unit test suite"
-	@echo "  make build               Build JSONL + Apple .dictionary + StarDict, MDict, and Kobo sources"
+	@echo "  make build               Build JSONL + Apple .dictionary + SLOB + StarDict, MDict, and Kobo sources"
 	@echo "  make apple-dict          Recompile out/apple_dict/objects/Webster1913.dictionary from XML"
 	@echo "  make install-apple-dict  Install Webster1913.dictionary into ~/Library/Dictionaries/ (macOS)"
 	@echo "  make mdict               Compile out/mdict/webster1913.{mdx,mdd} (requires mdict-utils)"
@@ -51,4 +51,4 @@ kobo:
 	"$(DICTGEN_BIN)" -o out/kobo/dicthtml-webster1913.zip out/kobo/webster1913.df
 
 clean:
-	rm -rf out/gcide.jsonl out/webster1913.jsonl out/apple_dict out/stardict out/mdict out/kobo
+	rm -rf out/gcide.jsonl out/webster1913.jsonl out/apple_dict out/stardict out/mdict out/kobo out/slob

@@ -61,7 +61,7 @@ jobs:
       - name: Run unit tests
         run: make test
 
-      - name: Build JSONL, Apple .dictionary, StarDict, MDict, and Kobo sources
+      - name: Build JSONL, Apple .dictionary, SLOB, StarDict, MDict, and Kobo sources
         run: make build
 
       - name: Validate Apple Dictionary XML
@@ -92,15 +92,19 @@ jobs:
           (cd dist && zip -r -9 webster1913-mdict.zip webster1913-mdict)
           rm -rf dist/webster1913-mdict
 
-          # 4. Kobo eReader dictionary
+          # 4. SLOB (Aard 2 / GoldenDict-ng single-file dictionary)
+          cp out/slob/webster1913.slob dist/webster1913.slob
+
+          # 5. Kobo eReader dictionary
           cp out/kobo/dicthtml-webster1913.zip dist/dicthtml-webster1913.zip
 
-          # 5. Canonical 1913 Webster JSONL (gzipped)
+          # 6. Canonical 1913 Webster JSONL (gzipped)
           gzip -9 -c out/webster1913.jsonl > dist/webster1913.jsonl.gz
 
-          # 6. Checksums
+          # 7. Checksums
           (cd dist && sha256sum \
             Webster1913.dictionary.zip \
+            webster1913.slob \
             webster1913-stardict.zip \
             webster1913-mdict.zip \
             dicthtml-webster1913.zip \
@@ -126,12 +130,14 @@ jobs:
 
             #### Downloads
             - **`Webster1913.dictionary.zip`** — macOS Apple Dictionary bundle. Unzip and move `Webster1913.dictionary` into `~/Library/Dictionaries/`, then enable *Webster's 1913 Unabridged* in `Dictionary.app` Settings.
+            - **`webster1913.slob`** — Aard 2 / GoldenDict-ng single-file `.slob` dictionary with embedded light & dark CSS and ICU UCA lookup.
             - **`webster1913-mdict.zip`** — MDict (`.mdx` + `.mdd` + `.css`) with full light & dark editorial styling for GoldenDict-ng, DictTango (Android), and Eudic (iOS/macOS/Windows).
             - **`webster1913-stardict.zip`** — StarDict 2.4.2 (`dictzip`-compressed `.dict.dz` + CSS 2.1 stylesheet) for KOReader, GoldenDict, PocketBook, and Linux/Android readers.
             - **`dicthtml-webster1913.zip`** — Kobo eReader custom dictionary (`dictgen` v2 format). Copy into `.kobo/custom-dict/` on your Kobo device.
             - **`webster1913.jsonl.gz`** — Complete 113,983-entry structured 1913 Webster corpus in JSONL format.
           files: |
             dist/Webster1913.dictionary.zip
+            dist/webster1913.slob
             dist/webster1913-mdict.zip
             dist/webster1913-stardict.zip
             dist/dicthtml-webster1913.zip
